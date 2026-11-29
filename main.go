@@ -73,7 +73,7 @@ func main() {
 		os.Exit(2)
 	case "--check-firewall", "--start", "--console":
 		if err := run(mode == "--check-firewall", mode == "--start"); err != nil {
-			fmt.Println("IPv6 模式未启动。", err)
+			fmt.Println("流量保护未启动。", err)
 			if mode != "--check-firewall" {
 				fmt.Print("按 Enter 退出。")
 				bufio.NewReader(os.Stdin).ReadString('\n')
@@ -98,14 +98,14 @@ func run(checkOnly, launchBoth bool) error {
 	}
 	defer server.Close()
 	port := listener.Addr().(*net.TCPAddr).Port
-	fmt.Println("抖音与网易云音乐 · 仅 IPv6")
+	fmt.Println("抖音与网易云音乐 · 流量保护")
 	fmt.Println("请在 Windows 权限窗口选择“是”，用于开启临时出站过滤。")
 	control, reader, err := startFirewall(port)
 	if err != nil {
 		return err
 	}
 	defer control.Close()
-	fmt.Println("IPv6 模式已开启。请保持此窗口打开。")
+	fmt.Println("流量保护已开启。请保持此窗口打开。")
 	if checkOnly {
 		if !checkProxy(listener.Addr().String()) {
 			return errors.New("连接测试失败")
@@ -152,7 +152,7 @@ func run(checkOnly, launchBoth bool) error {
 			checkProxy(listener.Addr().String())
 		case "0":
 			if appRunning(filepath.Base(apps[0].path)) || appRunning(filepath.Base(apps[1].path)) {
-				fmt.Println("请先从托盘完全退出抖音和网易云音乐，再结束仅 IPv6 模式。")
+				fmt.Println("请先从托盘完全退出抖音和网易云音乐，再结束流量保护。")
 				continue
 			}
 			return nil

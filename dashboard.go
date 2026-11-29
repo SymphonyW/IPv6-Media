@@ -20,16 +20,14 @@ import (
 const dashboardTitle = "IPv6 媒体助手"
 
 var (
-	ink        = walk.RGB(24, 44, 44)
-	muted      = walk.RGB(77, 99, 96)
-	paper      = walk.RGB(248, 250, 249)
-	line       = walk.RGB(222, 231, 227)
-	header     = walk.RGB(19, 47, 44)
-	headerText = walk.RGB(181, 213, 203)
-	accent     = walk.RGB(0, 119, 94)
-	trackOff   = walk.RGB(105, 125, 121)
-	warning    = walk.RGB(143, 66, 33)
-	white      = walk.RGB(255, 255, 255)
+	ink      = walk.RGB(24, 30, 48)
+	muted    = walk.RGB(79, 87, 108)
+	paper    = walk.RGB(244, 246, 251)
+	line     = walk.RGB(224, 229, 239)
+	accent   = walk.RGB(66, 67, 177)
+	trackOff = walk.RGB(109, 117, 141)
+	warning  = walk.RGB(144, 75, 25)
+	white    = walk.RGB(255, 255, 255)
 )
 
 type dashboardPhase int
@@ -46,6 +44,7 @@ type dashboard struct {
 	slider    *walk.CustomWidget
 	modeLabel *walk.Label
 	hint      *walk.Label
+	notice    *walk.Label
 	activity  *walk.TextEdit
 	proxy     *mediaProxy
 	worker    net.Conn
@@ -105,44 +104,43 @@ func uiFont(points int, bold bool) d.Font {
 }
 
 func (ui *dashboard) create() error {
-	appRow := func(index int) d.Widget {
-		name := apps[index].name
+	policy := func(title, detail string) d.Widget {
 		return d.Composite{
-			Background: d.SolidColorBrush{Color: paper},
-			Layout:     d.HBox{MarginsZero: true, Spacing: 16},
+			Background: d.SolidColorBrush{Color: white}, StretchFactor: 1,
+			Layout: d.VBox{MarginsZero: true, Spacing: 5},
 			Children: []d.Widget{
-				d.Label{Text: name, TextColor: ink, Font: uiFont(12, true), Alignment: d.AlignHNearVCenter},
+				d.Label{Text: title, TextColor: ink, Font: uiFont(11, true)},
+				d.Label{Text: detail, TextColor: muted},
 				d.HSpacer{},
-				d.PushButton{Text: "打开" + name, MinSize: d.Size{Width: 105, Height: 32}, OnClicked: func() { ui.openClient(index) }},
 			},
 		}
 	}
 	divider := d.Composite{MinSize: d.Size{Height: 1}, MaxSize: d.Size{Height: 1}, Background: d.SolidColorBrush{Color: line},
 		Layout: d.HBox{MarginsZero: true}, Children: []d.Widget{d.HSpacer{}}}
 	config := d.MainWindow{
-		AssignTo: &ui.window, Title: dashboardTitle, Size: d.Size{Width: 740, Height: 557},
-		MinSize: d.Size{Width: 660, Height: 505}, Font: uiFont(10, false),
-		Layout: d.VBox{MarginsZero: true, SpacingZero: true}, Background: d.SolidColorBrush{Color: paper},
+		AssignTo: &ui.window, Title: dashboardTitle, Size: d.Size{Width: 744, Height: 595},
+		MinSize: d.Size{Width: 650, Height: 545}, Font: uiFont(10, false),
+		Layout: d.VBox{Margins: d.Margins{Left: 32, Top: 26, Right: 32, Bottom: 24}, Spacing: 17}, Background: d.SolidColorBrush{Color: paper},
 		Children: []d.Widget{
 			d.Composite{
-				Background: d.SolidColorBrush{Color: header},
-				Layout:     d.VBox{Margins: d.Margins{Left: 28, Top: 21, Right: 28, Bottom: 18}, Spacing: 5},
+				Background: d.SolidColorBrush{Color: paper},
+				Layout:     d.VBox{MarginsZero: true, Spacing: 4},
 				Children: []d.Widget{
-					d.Label{Text: dashboardTitle, TextColor: white, Font: uiFont(22, true)},
-					d.Label{Text: "抖音与网易云音乐 · Windows 客户端", TextColor: headerText, Font: uiFont(10, false)},
+					d.Label{Text: dashboardTitle, TextColor: ink, Font: uiFont(25, true)},
+					d.Label{Text: "抖音与网易云音乐的联网策略", TextColor: muted},
 					d.HSpacer{},
 				},
 			},
 			d.Composite{
-				StretchFactor: 1, Background: d.SolidColorBrush{Color: paper},
-				Layout: d.VBox{Margins: d.Margins{Left: 28, Top: 20, Right: 28, Bottom: 22}, Spacing: 11},
+				Background: d.SolidColorBrush{Color: white},
+				Layout:     d.VBox{Margins: d.Margins{Left: 21, Top: 16, Right: 21, Bottom: 15}, Spacing: 10},
 				Children: []d.Widget{
 					d.Composite{
-						Background: d.SolidColorBrush{Color: paper},
-						Layout:     d.HBox{MarginsZero: true, Spacing: 20},
+						Background: d.SolidColorBrush{Color: white},
+						Layout:     d.HBox{MarginsZero: true, Spacing: 12},
 						Children: []d.Widget{
-							d.Composite{Background: d.SolidColorBrush{Color: paper}, Layout: d.VBox{MarginsZero: true, Spacing: 4}, Children: []d.Widget{
-								d.Label{Text: "仅 IPv6", TextColor: ink, Font: uiFont(16, true)},
+							d.Composite{Background: d.SolidColorBrush{Color: white}, Layout: d.VBox{MarginsZero: true, Spacing: 4}, Children: []d.Widget{
+								d.Label{Text: "流量保护", TextColor: ink, Font: uiFont(17, true)},
 								d.Label{AssignTo: &ui.hint, Text: "关闭时使用 Windows 的联网设置。", TextColor: muted},
 							}},
 							d.HSpacer{},
@@ -150,8 +148,8 @@ func (ui *dashboard) create() error {
 							d.CustomWidget{
 								AssignTo: &ui.slider, Name: "ipv6Switch", MinSize: d.Size{Width: 66, Height: 42}, MaxSize: d.Size{Width: 66, Height: 42},
 								Alignment: d.AlignHCenterVCenter, Style: win.WS_TABSTOP, PaintMode: d.PaintNoErase,
-								Accessibility: d.Accessibility{Name: "仅 IPv6", Role: d.AccRoleCheckbutton},
-								Paint:         ui.paintSwitch, ToolTipText: "点击切换仅 IPv6 模式，也可用空格键。",
+								Accessibility: d.Accessibility{Name: "流量保护", Role: d.AccRoleCheckbutton},
+								Paint:         ui.paintSwitch, ToolTipText: "切换流量保护（空格键）",
 								OnMouseDown: func(x, y int, button walk.MouseButton) { ui.slider.SetFocus() },
 								OnMouseUp: func(x, y int, button walk.MouseButton) {
 									if button == walk.LeftButton {
@@ -167,14 +165,27 @@ func (ui *dashboard) create() error {
 						},
 					},
 					divider,
-					appRow(0),
-					appRow(1),
-					divider,
-					d.Label{Text: "连接记录", TextColor: ink, Font: uiFont(11, true)},
-					d.TextEdit{AssignTo: &ui.activity, ReadOnly: true, VScroll: true, StretchFactor: 1,
-						MinSize: d.Size{Height: 102}, Font: uiFont(9, false), TextColor: ink, Background: d.SolidColorBrush{Color: white}},
+					d.Composite{Background: d.SolidColorBrush{Color: white}, Layout: d.HBox{MarginsZero: true, Spacing: 16}, Children: []d.Widget{
+						policy("视频、音乐与下载", "只使用 IPv6，失败时提示"),
+						policy("头像与封面", "缺少 IPv6 时限量使用 IPv4"),
+					}},
 				},
 			},
+			d.Composite{Background: d.SolidColorBrush{Color: paper}, Layout: d.HBox{MarginsZero: true, Spacing: 10}, Children: []d.Widget{
+				d.Label{Text: "客户端", TextColor: ink, Font: uiFont(11, true), Alignment: d.AlignHNearVCenter},
+				d.HSpacer{},
+				d.PushButton{Text: "打开抖音", MinSize: d.Size{Width: 112, Height: 32}, OnClicked: func() { ui.openClient(0) }},
+				d.PushButton{Text: "打开网易云音乐", MinSize: d.Size{Width: 126, Height: 32}, OnClicked: func() { ui.openClient(1) }},
+			}},
+			d.Composite{StretchFactor: 1, Background: d.SolidColorBrush{Color: paper}, Layout: d.VBox{MarginsZero: true, Spacing: 7}, Children: []d.Widget{
+				d.Composite{Background: d.SolidColorBrush{Color: paper}, Layout: d.HBox{MarginsZero: true, Spacing: 12}, Children: []d.Widget{
+					d.Label{Text: "最近连接", TextColor: ink, Font: uiFont(11, true)},
+					d.HSpacer{},
+					d.Label{AssignTo: &ui.notice, Text: "暂无限制提示", TextColor: muted},
+				}},
+				d.TextEdit{AssignTo: &ui.activity, ReadOnly: true, VScroll: true, StretchFactor: 1,
+					MinSize: d.Size{Height: 104}, Font: uiFont(9, false), TextColor: ink, Background: d.SolidColorBrush{Color: white}},
+			}},
 		},
 	}
 	if err := config.Create(); err != nil {
@@ -207,7 +218,7 @@ func (ui *dashboard) paintSwitch(canvas *walk.Canvas, _ walk.Rectangle) error {
 		bounds = ui.slider.ClientBounds()
 	}
 	x, y := (bounds.Width-66)/2, (bounds.Height-42)/2
-	background, err := walk.NewSolidColorBrush(paper)
+	background, err := walk.NewSolidColorBrush(white)
 	if err != nil {
 		return err
 	}
@@ -248,7 +259,7 @@ func (ui *dashboard) toggle() {
 			}
 		}
 		ui.updateMode(modeEnabling)
-		ui.proxy.setStrict(true)
+		ui.proxy.setProtected(true)
 		go ui.enable()
 	case modeOn:
 		ui.updateMode(modeDisabling)
@@ -263,17 +274,17 @@ func (ui *dashboard) enable() {
 	port := ui.proxy.listener.Addr().(*net.TCPAddr).Port
 	conn, reader, err := startFirewall(port)
 	if err != nil {
-		ui.proxy.setStrict(false)
+		ui.proxy.setProtected(false)
 		ui.onUI(func() {
 			ui.updateMode(modeOff)
-			ui.showError("仅 IPv6 未开启。" + err.Error())
+			ui.showError("流量保护未开启。" + err.Error())
 		})
 		return
 	}
 	ui.onUI(func() {
 		ui.worker = conn
 		ui.updateMode(modeOn)
-		ui.addEntry("仅 IPv6 已开启。仅影响抖音和网易云音乐。")
+		ui.addEntry("流量保护已开启。通过此窗口打开客户端可使用图片回退。")
 		for i, app := range apps {
 			if !ui.launched[i] && appRunning(filepath.Base(app.path)) {
 				ui.addEntry(app.name + "已在运行。若加载失败，请从托盘退出后在这里打开。")
@@ -291,15 +302,15 @@ func (ui *dashboard) enable() {
 		ui.onUI(func() { ui.addEntry(text) })
 	}
 	conn.Close()
-	ui.proxy.setStrict(false)
+	ui.proxy.setProtected(false)
 	ui.onUI(func() {
 		wasDisabling := ui.phase == modeDisabling
 		ui.worker = nil
 		ui.updateMode(modeOff)
 		if wasDisabling && stopped {
-			ui.addEntry("仅 IPv6 已关闭。已恢复 Windows 的联网设置。")
+			ui.addEntry("流量保护已关闭。已恢复 Windows 的联网设置。")
 		} else {
-			ui.showError("仅 IPv6 服务已断开。可点击开关重新开启。")
+			ui.showError("流量保护已断开。可点击开关重新开启。")
 		}
 	})
 }
@@ -311,7 +322,7 @@ func (ui *dashboard) updateMode(phase dashboardPhase) {
 	case modeEnabling:
 		status, detail = "正在开启", "如果 Windows 请求权限，请选择「是」。"
 	case modeOn:
-		status, detail, color = "已开启", "IPv6 连不上时会提示，连接不会回退到 IPv4。", accent
+		status, detail, color = "已开启", "有 IPv6 时优先使用 IPv6。", accent
 	case modeDisabling:
 		status, detail = "正在关闭", "正在撤销临时联网规则。"
 	}
@@ -319,6 +330,10 @@ func (ui *dashboard) updateMode(phase dashboardPhase) {
 	ui.modeLabel.SetTextColor(color)
 	ui.hint.SetTextColor(muted)
 	ui.hint.SetText(detail)
+	if phase == modeOff || phase == modeOn {
+		ui.notice.SetTextColor(muted)
+		ui.notice.SetText("暂无限制提示")
+	}
 	ui.slider.Invalidate()
 }
 
@@ -345,7 +360,7 @@ func (ui *dashboard) hasLaunchedClients() bool {
 
 func (ui *dashboard) showError(message string) {
 	ui.hint.SetTextColor(warning)
-	ui.hint.SetText(strings.SplitN(message, "。", 2)[0] + "。详情见连接记录。")
+	ui.hint.SetText(strings.SplitN(message, "。", 2)[0] + "。详情见最近连接。")
 	ui.addEntry(message)
 }
 
@@ -384,5 +399,11 @@ func (ui *dashboard) proxyEvent(host, detail string) {
 	}
 	ui.recent[message] = now
 	ui.logMu.Unlock()
-	ui.onUI(func() { ui.addEntry(message) })
+	ui.onUI(func() {
+		ui.addEntry(message)
+		if ui.phase == modeOn && (strings.Contains(detail, "已阻止 IPv4") || strings.Contains(detail, "额度") || strings.Contains(detail, "上限")) {
+			ui.notice.SetTextColor(warning)
+			ui.notice.SetText(detail)
+		}
+	})
 }

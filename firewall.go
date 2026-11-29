@@ -75,7 +75,11 @@ func firewallWorker(controlAddr, token, proxyPortText string) {
 				}
 				lastMessage[name] = now
 				conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-				if _, err := fmt.Fprintf(conn, "[%s] %s有连接被仅 IPv6 模式拦截（%s）。\n", now.Format("15:04:05"), name, event.RemoteAddr); err != nil {
+				message := "尝试绕过助手直接走 IPv4，已拦截"
+				if ip.IsLoopback() {
+					message = "尝试连接其他本机端口，已拦截"
+				}
+				if _, err := fmt.Fprintf(conn, "[%s] %s%s（%s）\n", now.Format("15:04:05"), name, message, event.RemoteAddr); err != nil {
 					return
 				}
 			}

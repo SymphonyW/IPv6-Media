@@ -60,13 +60,13 @@ func TestToggleRejectsIPv4AndClosesOpenTunnel(t *testing.T) {
 	if _, err := io.ReadFull(in, ping); err != nil || string(ping) != "ping" {
 		t.Fatalf("IPv4 tunnel did not relay before enabling: %q, %v", ping, err)
 	}
-	proxy.setStrict(true)
+	proxy.setProtected(true)
 	open.SetDeadline(time.Now().Add(time.Second))
 	if _, err := in.ReadByte(); err != io.EOF {
 		t.Fatalf("old tunnel was not closed after enabling: %v", err)
 	}
 	connect(http.StatusBadGateway)
-	proxy.setStrict(false)
+	proxy.setProtected(false)
 	connect(http.StatusOK)
 }
 

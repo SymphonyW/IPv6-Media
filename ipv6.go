@@ -34,7 +34,7 @@ type recentIPv6 struct {
 	at time.Time
 }
 
-func (s *ipv6Selector) dial(ctx context.Context, address string, log func(string, string)) (net.Conn, error) {
+func (s *ipv6Selector) dial(ctx context.Context, address string, lookup func(context.Context, string, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error), log func(string, string)) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
 	defer cancel()
 	host, port, err := net.SplitHostPort(address)
@@ -50,15 +50,14 @@ func (s *ipv6Selector) dial(ctx context.Context, address string, log func(string
 	if ip, err := netip.ParseAddr(host); err == nil {
 		ips = []netip.Addr{ip}
 	} else {
-		ips, err = net.DefaultResolver.LookupNetIP(ctx, "ip6", host)
+		ips, err = lookup(ctx, "ip6", host)
 		if err != nil {
+			var dns *net.DNSError
+			if ctx.Err() == nil && errors.As(err, &dns) && dns.IsNotFound && !dns.Timeout() && !dns.Temporary() {
+				return nil, errNoIPv6
+			}
 			if !errors.Is(ctx.Err(), context.Canceled) {
-				var dns *net.DNSError
-				if errors.As(err, &dns) && dns.IsNotFound {
-					log(host, errNoIPv6.Error())
-				} else {
-					log(host, "查找 IPv6 地址失败")
-				}
+				log(host, "IPv6 查询异常，已阻止 IPv4")
 			}
 			return nil, err
 		}
@@ -67,14 +66,12 @@ func (s *ipv6Selector) dial(ctx context.Context, address string, log func(string
 	key := net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), strconv.Itoa(int(portNumber)))
 	candidates := s.candidates(key, ips, time.Now())
 	if len(candidates) == 0 {
-		log(host, errNoIPv6.Error())
 		return nil, errNoIPv6
 	}
-	dialer := net.Dialer{Timeout: 2 * time.Second, KeepAlive: 30 * time.Second}
-	conn, ip, err := connectIPv6Candidates(ctx, candidates, port, dialer.DialContext)
+	conn, ip, err := connectIPv6Candidates(ctx, candidates, port, dial)
 	if err != nil {
 		if !errors.Is(ctx.Err(), context.Canceled) {
-			log(host, "IPv6 连不上，未回退")
+			log(host, "IPv6 连接失败，已阻止 IPv4")
 		}
 		return nil, err
 	}

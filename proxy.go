@@ -28,8 +28,7 @@ func startProxy() (*net.TCPListener, *http.Server, error) {
 type mediaProxy struct {
 	listener *net.TCPListener
 	server   *http.Server
-	log      func(string, string)
-	ipv6     ipv6Selector
+	protect  *mediaProtection
 	mu       sync.Mutex
 	route    *proxyRoute
 }
@@ -42,13 +41,13 @@ type proxyRoute struct {
 	dial      func(context.Context, string, string) (net.Conn, error)
 }
 
-func newMediaProxy(port int, strict bool, log func(string, string)) (*mediaProxy, error) {
+func newMediaProxy(port int, protected bool, log func(string, string)) (*mediaProxy, error) {
 	listener, err := net.ListenTCP("tcp6", &net.TCPAddr{IP: net.IPv6loopback, Port: port})
 	if err != nil {
 		return nil, err
 	}
-	proxy := &mediaProxy{listener: listener, log: log}
-	proxy.setStrict(strict)
+	proxy := &mediaProxy{listener: listener, protect: newMediaProtection(log)}
+	proxy.setProtected(protected)
 	proxy.server = &http.Server{
 		ReadHeaderTimeout: 8 * time.Second,
 		IdleTimeout:       45 * time.Second,
@@ -58,14 +57,12 @@ func newMediaProxy(port int, strict bool, log func(string, string)) (*mediaProxy
 	return proxy, nil
 }
 
-func (p *mediaProxy) setStrict(strict bool) {
+func (p *mediaProxy) setProtected(protected bool) {
 	route := &proxyRoute{}
 	route.context, route.cancel = context.WithCancel(context.Background())
 	route.transport = &http.Transport{IdleConnTimeout: 45 * time.Second, ResponseHeaderTimeout: 20 * time.Second}
-	if strict {
-		route.dial = func(ctx context.Context, _, address string) (net.Conn, error) {
-			return p.ipv6.dial(ctx, address, p.log)
-		}
+	if protected {
+		route.dial = p.protect.connect
 		route.transport.DialContext = route.dial
 	} else {
 		// Resolve through Windows' current proxy configuration. This also
