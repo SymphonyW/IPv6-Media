@@ -1,0 +1,280 @@
+package main
+
+//go:generate go run github.com/akavel/rsrc@v0.10.2 -manifest media.manifest -ico media.ico -o media_windows_amd64.syso
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+type application struct {
+	name    string
+	path    string
+	website string
+}
+
+var apps = []application{
+	{"抖音", `D:\douyin\douyin.exe`, "https://www.douyin.com/"},
+	{"网易云音乐", `D:\CloudMusic\cloudmusic.exe`, "https://music.163.com/"},
+}
+
+//go:embed licenses.txt
+var licenses string
+
+func main() {
+	mode := ""
+	if len(os.Args) > 1 {
+		mode = os.Args[1]
+	}
+	switch mode {
+	case "--firewall-worker":
+		if len(os.Args) == 5 {
+			firewallWorker(os.Args[2], os.Args[3], os.Args[4])
+		}
+	case "--check-proxy":
+		listener, server, err := startProxy()
+		if err != nil {
+			panic(err)
+		}
+		defer server.Close()
+		if !checkProxy(listener.Addr().String()) {
+			os.Exit(1)
+		}
+	case "--licenses":
+		fmt.Print(licenses)
+	case "":
+		openDashboard(0)
+	case "--resume-local-port":
+		if len(os.Args) == 3 {
+			if port, err := strconv.ParseUint(os.Args[2], 10, 16); err == nil && port > 0 {
+				openDashboard(int(port))
+				return
+			}
+		}
+		os.Exit(2)
+	case "--check-firewall", "--start", "--console":
+		if err := run(mode == "--check-firewall", mode == "--start"); err != nil {
+			fmt.Println("IPv6 模式未启动。", err)
+			if mode != "--check-firewall" {
+				fmt.Print("按 Enter 退出。")
+				bufio.NewReader(os.Stdin).ReadString('\n')
+			}
+			os.Exit(1)
+		}
+	default:
+		fmt.Fprintln(os.Stderr, "未知启动参数")
+		os.Exit(2)
+	}
+}
+
+func run(checkOnly, launchBoth bool) error {
+	for _, app := range apps {
+		if _, err := os.Stat(app.path); err != nil {
+			return fmt.Errorf("找不到%s（%s）", app.name, app.path)
+		}
+	}
+	listener, server, err := startProxy()
+	if err != nil {
+		return err
+	}
+	defer server.Close()
+	port := listener.Addr().(*net.TCPAddr).Port
+	fmt.Println("抖音与网易云音乐 · 仅 IPv6")
+	fmt.Println("请在 Windows 权限窗口选择“是”，用于开启临时出站过滤。")
+	control, reader, err := startFirewall(port)
+	if err != nil {
+		return err
+	}
+	defer control.Close()
+	fmt.Println("IPv6 模式已开启。请保持此窗口打开。")
+	if checkOnly {
+		if !checkProxy(listener.Addr().String()) {
+			return errors.New("连接测试失败")
+		}
+		return nil
+	}
+	fmt.Println("退出工具会撤销临时规则。请先退出两个客户端。")
+	if launchBoth {
+		for _, app := range apps {
+			launch(app, listener.Addr().String())
+		}
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		scanner := bufio.NewScanner(reader)
+		for scanner.Scan() {
+			fmt.Printf("\n%s\n", scanner.Text())
+		}
+		fmt.Println("\n出站过滤已停止，客户端已恢复原来的联网方式。按 Enter 关闭此窗口。")
+	}()
+
+	readerInput := bufio.NewScanner(os.Stdin)
+	for {
+		fmt.Print("\n1 打开抖音　2 打开网易云音乐　3 都打开　4 检查 IPv6　0 结束\n> ")
+		if !readerInput.Scan() {
+			return readerInput.Err()
+		}
+		select {
+		case <-stopped:
+			return nil
+		default:
+		}
+		switch strings.TrimSpace(readerInput.Text()) {
+		case "1":
+			launch(apps[0], listener.Addr().String())
+		case "2":
+			launch(apps[1], listener.Addr().String())
+		case "3":
+			for _, app := range apps {
+				launch(app, listener.Addr().String())
+			}
+		case "4":
+			checkProxy(listener.Addr().String())
+		case "0":
+			if appRunning(filepath.Base(apps[0].path)) || appRunning(filepath.Base(apps[1].path)) {
+				fmt.Println("请先从托盘完全退出抖音和网易云音乐，再结束仅 IPv6 模式。")
+				continue
+			}
+			return nil
+		}
+	}
+}
+
+func launch(app application, proxyAddr string) {
+	if err := launchClient(app, proxyAddr); err != nil {
+		fmt.Println(err)
+	}
+}
+
+func launchClient(app application, proxyAddr string) error {
+	if appRunning(filepath.Base(app.path)) {
+		return fmt.Errorf("%s正在运行。需要重新打开时，请先从托盘退出。", app.name)
+	}
+	proxyURL := "http://" + proxyAddr
+	cmd := exec.Command(app.path, "--proxy-server="+proxyURL)
+	cmd.Dir = filepath.Dir(app.path)
+	cmd.Env = append(os.Environ(), "HTTP_PROXY="+proxyURL, "HTTPS_PROXY="+proxyURL, "ALL_PROXY="+proxyURL, "NO_PROXY=")
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("打开%s失败：%w", app.name, err)
+	}
+	go cmd.Wait()
+	return nil
+}
+
+func appRunning(name string) bool {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(snapshot)
+	var entry windows.ProcessEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	for err := windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
+		if strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), name) {
+			return true
+		}
+	}
+	return false
+}
+
+func startFirewall(proxyPort int) (net.Conn, *bufio.Reader, error) {
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer listener.Close()
+	var secret [24]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		return nil, nil, err
+	}
+	token := hex.EncodeToString(secret[:])
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, nil, err
+	}
+	args := "--firewall-worker " + listener.Addr().String() + " " + token + " " + strconv.Itoa(proxyPort)
+	if err := windows.ShellExecute(0, windows.StringToUTF16Ptr("runas"), windows.StringToUTF16Ptr(exe), windows.StringToUTF16Ptr(args), nil, windows.SW_HIDE); err != nil {
+		return nil, nil, fmt.Errorf("Windows 未授予管理员权限（%w）", err)
+	}
+	listener.SetDeadline(time.Now().Add(30 * time.Second))
+	for {
+		conn, err := listener.AcceptTCP()
+		if err != nil {
+			return nil, nil, fmt.Errorf("未收到临时出站过滤的启动结果（%w）", err)
+		}
+		conn.SetReadDeadline(time.Now().Add(25 * time.Second))
+		reader := bufio.NewReader(conn)
+		line, err := reader.ReadSlice('\n')
+		if err != nil || subtle.ConstantTimeCompare(line, []byte(token+"\n")) != 1 {
+			conn.Close()
+			continue
+		}
+		status, err := reader.ReadString('\n')
+		if err != nil || status != "READY\n" {
+			conn.Close()
+			return nil, nil, fmt.Errorf("临时出站过滤启动失败。%s %v", strings.TrimSpace(status), err)
+		}
+		conn.SetReadDeadline(time.Time{})
+		return conn, reader, nil
+	}
+}
+
+func checkProxy(addr string) bool {
+	proxy, _ := url.Parse("http://" + addr)
+	transport := &http.Transport{Proxy: http.ProxyURL(proxy)}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 12 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	ok := true
+	for _, app := range apps {
+		resp, err := client.Get(app.website)
+		if err != nil {
+			fmt.Printf("%s首页 IPv6 测试失败。%v\n", app.name, err)
+			ok = false
+			continue
+		}
+		resp.Body.Close()
+		fmt.Printf("%s首页经 IPv6 返回 HTTP %d。\n", app.name, resp.StatusCode)
+		ok = ok && resp.StatusCode < 500
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp6", addr)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	fmt.Fprint(conn, "CONNECT 1.1.1.1:443 HTTP/1.1\r\nHost: 1.1.1.1:443\r\n\r\n")
+	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err == nil {
+		defer response.Body.Close()
+		io.Copy(io.Discard, response.Body)
+		if response.StatusCode == 502 {
+			fmt.Println("代理已拒绝 IPv4 目标。")
+			return ok
+		}
+	}
+	return false
+}

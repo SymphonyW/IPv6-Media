@@ -1,0 +1,109 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"testing"
+	"time"
+)
+
+func TestToggleRejectsIPv4AndClosesOpenTunnel(t *testing.T) {
+	ipv4, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ipv4.Close()
+	go func() {
+		for {
+			conn, err := ipv4.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				io.Copy(conn, conn)
+			}()
+		}
+	}()
+	proxy, err := newMediaProxy(0, false, func(string, string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.close()
+	connect := func(want int) (net.Conn, *bufio.Reader) {
+		t.Helper()
+		conn, err := net.Dial("tcp6", proxy.listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		conn.SetDeadline(time.Now().Add(4 * time.Second))
+		fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", ipv4.Addr(), ipv4.Addr())
+		reader := bufio.NewReader(conn)
+		res, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != want {
+			t.Fatalf("CONNECT status = %d, want %d", res.StatusCode, want)
+		}
+		return conn, reader
+	}
+	open, in := connect(http.StatusOK)
+	fmt.Fprint(open, "ping")
+	ping := make([]byte, 4)
+	if _, err := io.ReadFull(in, ping); err != nil || string(ping) != "ping" {
+		t.Fatalf("IPv4 tunnel did not relay before enabling: %q, %v", ping, err)
+	}
+	proxy.setStrict(true)
+	open.SetDeadline(time.Now().Add(time.Second))
+	if _, err := in.ReadByte(); err != io.EOF {
+		t.Fatalf("old tunnel was not closed after enabling: %v", err)
+	}
+	connect(http.StatusBadGateway)
+	proxy.setStrict(false)
+	connect(http.StatusOK)
+}
+
+func TestNormalConnectUsesSystemProxy(t *testing.T) {
+	upstream, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upstream.Close()
+	got := make(chan string, 1)
+	go func() {
+		conn, err := upstream.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		req, err := http.ReadRequest(bufio.NewReader(conn))
+		if err != nil {
+			return
+		}
+		got <- req.Method + " " + req.Host
+		fmt.Fprint(conn, "HTTP/1.1 200 Connection Established\r\n\r\nfirst")
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := dialNormal(ctx, "media.example:443", func(req *http.Request) (*url.URL, error) {
+		return &url.URL{Scheme: "http", Host: upstream.Addr().String()}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if request := <-got; request != "CONNECT media.example:443" {
+		t.Fatal(request)
+	}
+	first := make([]byte, 5)
+	if _, err := io.ReadFull(conn, first); err != nil || string(first) != "first" {
+		t.Fatalf("buffered tunnel payload = %q, %v", first, err)
+	}
+}
