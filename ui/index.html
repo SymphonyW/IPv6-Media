@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>IPv6 媒体助手</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --base: #141715;
+      --surface: #1c211e;
+      --hover: #242b25;
+      --border: #303832;
+      --text: #eef1eb;
+      --quiet: #aeb8ae;
+      --accent: #d0ed9e;
+      --accent-bg: #2b3927;
+      --warn: #edc48f;
+      --mono: 'Cascadia Mono', Consolas, monospace;
+      font: 14px/1.5 'Segoe UI Variable', 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
+      background: var(--base);
+      color: var(--text);
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; min-height: 100vh; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    button:disabled { cursor: default; opacity: .6; }
+    button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    h1, h2, p { margin: 0; }
+    .shell { display: grid; grid-template-columns: 218px minmax(0, 1fr); height: 100vh; }
+    .sidebar { display: flex; flex-direction: column; min-width: 0; padding: 29px 19px 22px; border-right: 1px solid var(--border); background: #171b18; }
+    .brand { display: flex; align-items: center; gap: 11px; padding: 0 4px; font-weight: 680; white-space: nowrap; }
+    .mark { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px; background: var(--accent); color: #222c18; font: 750 19px/1 var(--mono); }
+    .apps { margin-top: 45px; }
+    .sidebar h2 { margin: 0 7px 9px; color: var(--quiet); font-size: 12px; font-weight: 600; }
+    .client { width: 100%; min-height: 47px; display: flex; align-items: center; gap: 10px; padding: 7px; border: 1px solid transparent; border-radius: 8px; background: transparent; text-align: left; white-space: nowrap; transition: background .16s, border-color .16s; }
+    .client + .client { margin-top: 3px; }
+    .client:hover:not(:disabled) { background: var(--hover); border-color: var(--border); }
+    .app-symbol { display: grid; place-items: center; flex: none; width: 27px; height: 27px; border: 1px solid #3b453c; border-radius: 7px; color: var(--accent); font-size: 12px; }
+    .client .arrow { margin-left: auto; color: var(--quiet); font-size: 16px; }
+    .limit { margin: auto 7px 0; padding-top: 19px; border-top: 1px solid var(--border); }
+    .limit div { margin-bottom: 5px; color: var(--quiet); font-size: 12px; }
+    .limit strong { color: var(--text); font: 625 22px/1.2 var(--mono); letter-spacing: -.07em; }
+    .limit p { margin-top: 6px; color: var(--quiet); font-size: 12px; }
+    main { display: flex; flex-direction: column; gap: 24px; min-width: 0; min-height: 0; overflow: auto; padding: 29px 33px 27px; }
+    .mast { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    h1 { font-size: 28px; font-weight: 690; letter-spacing: -.035em; line-height: 1.25; }
+    .state { display: flex; align-items: center; gap: 7px; flex: none; color: var(--quiet); font-size: 12px; }
+    .dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: #849086; }
+    [data-mode="on"] .state { color: var(--accent); }
+    [data-mode="on"] .state .dot { background: var(--accent); box-shadow: 0 0 0 4px #d0ed9e19; }
+    .mode { border: 1px solid var(--border); border-radius: 13px; background: var(--surface); animation: appear .25s ease-out both; }
+    .mode-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 19px 21px 17px; border-bottom: 1px solid var(--border); }
+    .mode-top h2 { font-size: 17px; font-weight: 660; }
+    .mode-top p { margin-top: 3px; font-size: 12px; color: var(--quiet); }
+    .switch { position: relative; flex: none; width: 47px; height: 27px; padding: 0; border: 1px solid #566358; border-radius: 100px; background: #353e36; transition: background .18s ease, border-color .18s ease; }
+    .switch::after { content: ''; position: absolute; top: 4px; left: 4px; width: 17px; height: 17px; border-radius: 50%; background: #d9e0d6; transition: transform .18s ease, background .18s ease; }
+    .switch:hover:not(:disabled) { border-color: var(--accent); }
+    .switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+    .switch[aria-checked="true"]::after { transform: translateX(20px); background: #26321c; }
+    .policy { display: grid; grid-template-columns: minmax(153px, .94fr) minmax(17px, 1fr) minmax(166px, 1fr); align-items: center; column-gap: 15px; row-gap: 0; padding: 7px 21px 10px; }
+    .policy .column { padding: 5px 0 6px; color: var(--quiet); font-size: 11px; }
+    .route-name { display: flex; align-items: center; gap: 8px; padding: 9px 0; font-weight: 620; font-size: 13px; }
+    .node { width: 8px; height: 8px; flex: none; border: 1px solid #96aa8d; border-radius: 50%; }
+    .route-line { position: relative; height: 0; border-top: 1px solid #5e715b; }
+    .route-line::after { content: ''; position: absolute; right: 1px; top: -4px; width: 6px; height: 6px; transform: rotate(45deg); border-right: 1px solid #94a68c; border-top: 1px solid #94a68c; }
+    .route-line.fallback { border-top-style: dashed; }
+    .route-result { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+    .protocol { display: inline-flex; align-items: center; flex: none; padding: 2px 6px; color: #d5e6cd; border: 1px solid #465646; border-radius: 5px; font: 12px/1.45 var(--mono); }
+    [data-mode="on"] .protocol.primary { background: var(--accent-bg); border-color: #536749; color: var(--accent); }
+    .route-note { color: var(--quiet); font-size: 11px; white-space: nowrap; }
+    .notice { display: flex; align-items: center; gap: 8px; padding: 0 10px; min-height: 34px; margin: 0 12px 11px; border-radius: 6px; background: #342b21; color: var(--warn); font-size: 12px; }
+    .notice::before { content: '!'; flex: none; display: grid; width: 15px; height: 15px; place-items: center; border-radius: 50%; border: 1px solid currentColor; font: 11px/1 var(--mono); }
+    .activity { display: flex; flex-direction: column; flex: 1; min-height: 139px; min-width: 0; }
+    .activity-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 0 8px; }
+    .activity-head h2 { font-size: 16px; font-weight: 660; white-space: nowrap; }
+    .filters { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; white-space: nowrap; }
+    .filter { padding: 3px 8px; background: transparent; border: none; border-radius: 4px; color: var(--quiet); font-size: 11px; transition: background .15s, color .15s; }
+    .filter:hover { color: var(--text); }
+    .filter[aria-pressed="true"] { background: var(--hover); color: var(--text); }
+    .log-scroll { position: relative; overflow: auto; flex: 1; border-top: 1px solid var(--border); scrollbar-width: thin; }
+    table { width: 100%; border-spacing: 0; table-layout: fixed; font-size: 12px; text-align: left; }
+    th { position: sticky; z-index: 1; top: 0; background: var(--base); color: var(--quiet); font-weight: 580; }
+    th, td { border-bottom: 1px solid #2a322c; padding: 8px 8px; vertical-align: top; }
+    .col-time { width: 83px; }
+    .col-type { width: 85px; }
+    .log-time { font-family: var(--mono); font-size: 11px; color: var(--quiet); white-space: nowrap; }
+    .log-type { color: var(--quiet); white-space: nowrap; }
+    .log-type[data-kind="ipv6"], .log-type[data-kind="fallback"] { color: var(--accent); }
+    .log-type[data-kind="blocked"] { color: var(--warn); }
+    .log-info { overflow-wrap: anywhere; }
+    .log-target { color: var(--quiet); margin-top: 2px; font-family: var(--mono); font-size: 11px; }
+    .empty { margin: 23px 8px; color: var(--quiet); font-size: 12px; }
+    @keyframes appear { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+    @media (max-width: 804px) {
+      .shell { grid-template-columns: 177px minmax(0, 1fr); }
+      .sidebar { padding-right: 12px; padding-left: 12px; }
+      main { padding-right: 21px; padding-left: 21px; gap: 19px; }
+    }
+    @media (max-width: 700px) {
+      .shell { display: block; height: auto; }
+      .sidebar { display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 8px; border-right: 0; border-bottom: 1px solid var(--border); padding: 11px 15px; }
+      .apps { display: flex; margin: 0; gap: 3px; }
+      .sidebar h2, .app-symbol, .limit { display: none; }
+      .client { min-height: 35px; padding: 4px 6px; }
+      .client + .client { margin: 0; }
+      main { overflow: visible; padding: 18px 15px; }
+      .activity { min-height: 230px; }
+    }
+    @media (max-width: 480px) {
+      .mark, .client .arrow { display: none; }
+      .policy { grid-template-columns: minmax(112px, .8fr) minmax(8px, .15fr) minmax(144px, 1fr); padding-left: 12px; padding-right: 12px; column-gap: 7px; }
+      .mode-top { padding: 14px 12px; }
+      .protocol { padding: 2px 4px; }
+      .col-time { width: 61px; }
+      .col-type { width: 65px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell" data-mode="off">
+    <aside class="sidebar" aria-label="客户端与回退额度">
+      <div class="brand"><span class="mark" aria-hidden="true">6</span><span>IPv6 媒体助手</span></div>
+      <section class="apps" aria-label="打开客户端">
+        <h2>客户端</h2>
+        <button class="client" data-client="0" aria-label="打开抖音"><span class="app-symbol" aria-hidden="true">抖</span>抖音<span class="arrow" aria-hidden="true">↗</span></button>
+        <button class="client" data-client="1" aria-label="打开网易云音乐"><span class="app-symbol" aria-hidden="true">云</span>网易云音乐<span class="arrow" aria-hidden="true">↗</span></button>
+      </section>
+      <div class="limit"><div>图片 IPv4 回退额度</div><strong id="budget">32 MiB</strong><p id="budget-period">每 10 分钟共享</p></div>
+    </aside>
+    <main>
+      <header class="mast"><h1>联网总览</h1><div class="state" role="status"><i class="dot" aria-hidden="true"></i><span id="state">保护已关闭</span></div></header>
+      <section class="mode" aria-labelledby="protection">
+        <div class="mode-top">
+          <div><h2 id="protection">流量保护</h2><p id="hint">当前使用 Windows 的联网设置</p></div>
+          <button type="button" class="switch" id="toggle" role="switch" aria-label="流量保护" aria-checked="false"></button>
+        </div>
+        <div class="policy" aria-label="开启保护后的分流规则">
+          <span class="column">流量类型</span><span></span><span class="column">开启后的出网策略</span>
+          <div class="route-name"><i class="node" aria-hidden="true"></i>视频、音乐与下载</div><i class="route-line" aria-hidden="true"></i>
+          <div class="route-result"><span class="protocol primary">IPv6</span><span class="route-note">失败时拦截</span></div>
+          <div class="route-name"><i class="node" aria-hidden="true"></i>头像与封面</div><i class="route-line fallback" aria-hidden="true"></i>
+          <div class="route-result"><span class="protocol primary">IPv6</span><span class="protocol">IPv4</span><span class="route-note">缺 IPv6 时限量回退</span></div>
+        </div>
+        <div class="notice" id="notice" role="status" hidden></div>
+      </section>
+      <section class="activity" aria-labelledby="activity">
+        <div class="activity-head"><h2 id="activity">连接记录</h2><div class="filters" role="group" aria-label="筛选连接记录">
+          <button class="filter" data-filter="all" aria-pressed="true">全部</button>
+          <button class="filter" data-filter="blocked" aria-pressed="false">拦截</button>
+          <button class="filter" data-filter="fallback" aria-pressed="false">图片回退</button>
+        </div></div>
+        <div class="log-scroll" tabindex="0" aria-label="最近连接">
+          <table><colgroup><col class="col-time"><col class="col-type"><col></colgroup>
+            <thead><tr><th scope="col">时间</th><th scope="col">结果</th><th scope="col">连接详情</th></tr></thead><tbody id="records"></tbody>
+          </table>
+          <p class="empty" id="empty" hidden>当前筛选下没有记录</p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script>
+    const labels = {
+      off: ['保护已关闭', '当前使用 Windows 的联网设置'],
+      starting: ['正在开启', '如有 Windows 权限提示，请选择「是」'],
+      on: ['保护已开启', '优先走 IPv6，图片按需限量回退'],
+      stopping: ['正在关闭', '正在撤销临时联网规则']
+    };
+    const types = {info: '状态', ipv6: 'IPv6', fallback: '图片回退', blocked: '已拦截'};
+    const get = id => document.getElementById(id);
+    const send = action => window.chrome?.webview?.postMessage(action);
+    const toggle = get('toggle');
+    const clients = [...document.querySelectorAll('[data-client]')];
+    const filters = [...document.querySelectorAll('[data-filter]')];
+    let selected = 'all';
+    let events = [];
+
+    function renderEntries() {
+      const shown = selected === 'all' ? events : events.filter(item => item.kind === selected);
+      const rows = document.createDocumentFragment();
+      for (const item of [...shown].reverse()) {
+        const row = document.createElement('tr');
+        const time = row.insertCell();
+        time.className = 'log-time';
+        time.textContent = item.time;
+        const type = row.insertCell();
+        type.className = 'log-type';
+        type.dataset.kind = item.kind;
+        type.textContent = types[item.kind];
+        const info = row.insertCell();
+        info.className = 'log-info';
+        info.textContent = item.detail;
+        if (item.target) {
+          const target = document.createElement('div');
+          target.className = 'log-target';
+          target.textContent = item.target;
+          info.append(target);
+        }
+        rows.append(row);
+      }
+      get('records').replaceChildren(rows);
+      get('empty').hidden = shown.length > 0;
+    }
+
+    window.renderDashboard = snapshot => {
+      document.querySelector('.shell').dataset.mode = snapshot.mode;
+      const [state, hint] = labels[snapshot.mode];
+      get('state').textContent = state;
+      get('hint').textContent = hint;
+      const busy = snapshot.mode === 'starting' || snapshot.mode === 'stopping';
+      toggle.disabled = busy;
+      toggle.setAttribute('aria-checked', ['on', 'stopping'].includes(snapshot.mode));
+      clients.forEach(button => { button.disabled = busy; });
+      get('notice').textContent = snapshot.notice;
+      get('notice').hidden = !snapshot.notice;
+      get('budget').textContent = `${snapshot.imageLimit} MiB`;
+      get('budget-period').textContent = `每 ${snapshot.period} 分钟共享`;
+      events = snapshot.events || [];
+      renderEntries();
+    };
+
+    toggle.addEventListener('click', () => {
+      toggle.disabled = true;
+      send('toggle');
+    });
+    clients.forEach(button => button.addEventListener('click', () => send(`client.${button.dataset.client}`)));
+    filters.forEach(button => button.addEventListener('click', () => {
+      selected = button.dataset.filter;
+      filters.forEach(item => item.setAttribute('aria-pressed', item === button));
+      renderEntries();
+    }));
+    send('ready');
+  </script>
+</body>
+</html>

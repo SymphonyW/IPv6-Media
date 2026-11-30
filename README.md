@@ -4,7 +4,7 @@ Windows 桌面工具。打开「流量保护」后，抖音和网易云音乐优
 
 ## 构建
 
-在 Windows x64 上使用 Go 1.25.6 或更新版本。进入项目目录后运行：
+在 Windows x64 上使用 Go 1.25.6 或更新版本。运行桌面界面需要 Microsoft Edge WebView2 Runtime。进入项目目录后运行：
 
 ```powershell
 go test ./...
