@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,13 @@ const dashboardTitle = "IPv6 媒体助手"
 
 //go:embed ui/index.html
 var dashboardPage string
+
+//go:embed ui/optical-loop.webp
+var dashboardArtwork []byte
+
+func dashboardHTML() string {
+	return strings.Replace(dashboardPage, "__OPTICAL_ART__", base64.StdEncoding.EncodeToString(dashboardArtwork), 1)
+}
 
 type dashboardPhase string
 
@@ -64,6 +72,10 @@ func openDashboard(previousPort int) {
 	}
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		if existing := win.FindWindow(nil, windows.StringToUTF16Ptr(dashboardTitle)); existing != 0 {
+			if isDifferentDashboardExecutable(existing) {
+				walk.MsgBox(nil, dashboardTitle, "已有另一个版本正在运行。退出那个窗口后，再打开此版本。", walk.MsgBoxIconInformation)
+				return
+			}
 			win.ShowWindow(existing, win.SW_RESTORE)
 			win.SetForegroundWindow(existing)
 		}
@@ -91,7 +103,7 @@ func openDashboard(previousPort int) {
 		}
 	}
 	ui.addEntry("info", "当前使用 Windows 的联网设置", "", "")
-	ui.view.NavigateToString(dashboardPage)
+	ui.view.NavigateToString(dashboardHTML())
 	ui.window.Run()
 	close(ui.stopUI)
 	if ui.worker != nil {
@@ -100,12 +112,29 @@ func openDashboard(previousPort int) {
 	proxy.close()
 }
 
+func isDifferentDashboardExecutable(hwnd win.HWND) bool {
+	var pid uint32
+	win.GetWindowThreadProcessId(hwnd, &pid)
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(process)
+	var executable [1024]uint16
+	size := uint32(len(executable))
+	if err := windows.QueryFullProcessImageName(process, 0, &executable[0], &size); err != nil {
+		return false
+	}
+	current, err := os.Executable()
+	return err == nil && !strings.EqualFold(current, windows.UTF16ToString(executable[:size]))
+}
+
 func (ui *dashboard) create(title string) error {
 	var viewport *walk.Composite
-	bg := d.SolidColorBrush{Color: walk.RGB(20, 23, 21)}
+	bg := d.SolidColorBrush{Color: walk.RGB(245, 245, 247)}
 	config := d.MainWindow{
 		AssignTo: &ui.window, Title: title,
-		Size: d.Size{Width: 984, Height: 660}, MinSize: d.Size{Width: 690, Height: 515},
+		Size: d.Size{Width: 1020, Height: 670}, MinSize: d.Size{Width: 690, Height: 515},
 		Layout: d.VBox{MarginsZero: true, SpacingZero: true}, Background: bg,
 		Children: []d.Widget{d.Composite{AssignTo: &viewport, Background: bg, Layout: d.VBox{MarginsZero: true}, Children: []d.Widget{d.HSpacer{}, d.VSpacer{}}}},
 	}
@@ -115,7 +144,7 @@ func (ui *dashboard) create(title string) error {
 	if icon, err := walk.NewIconFromResourceId(2); err == nil {
 		ui.window.SetIcon(icon)
 	}
-	darkCaption(ui.window.Handle())
+	styleCaption(ui.window.Handle())
 
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -136,7 +165,7 @@ func (ui *dashboard) create(title string) error {
 		_ = settings.PutIsStatusBarEnabled(false)
 	}
 	if controller := view.GetController().GetICoreWebView2Controller2(); controller != nil {
-		_ = controller.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 255, R: 20, G: 23, B: 21})
+		_ = controller.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 255, R: 245, G: 245, B: 247})
 	}
 	ui.view = view
 	viewport.SizeChanged().Attach(view.Resize)
@@ -158,12 +187,15 @@ func (ui *dashboard) create(title string) error {
 	return nil
 }
 
-func darkCaption(hwnd win.HWND) {
+func styleCaption(hwnd win.HWND) {
 	const useImmersiveDarkMode = 20
-	dark := int32(1)
+	const captionColor = 35
+	light := int32(0)
+	color := win.COLORREF(walk.RGB(251, 251, 253))
 	proc := windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
 	if proc.Find() == nil {
-		_, _, _ = proc.Call(uintptr(hwnd), useImmersiveDarkMode, uintptr(unsafe.Pointer(&dark)), unsafe.Sizeof(dark))
+		_, _, _ = proc.Call(uintptr(hwnd), useImmersiveDarkMode, uintptr(unsafe.Pointer(&light)), unsafe.Sizeof(light))
+		_, _, _ = proc.Call(uintptr(hwnd), captionColor, uintptr(unsafe.Pointer(&color)), unsafe.Sizeof(color))
 	}
 }
 
