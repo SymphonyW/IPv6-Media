@@ -37,6 +37,8 @@ var apps = []application{
 	{"网易云音乐", `D:\CloudMusic\cloudmusic.exe`, "https://music.163.com/"},
 }
 
+var wechatApp = application{name: "微信", path: `D:\Weixin\Weixin.exe`}
+
 //go:embed licenses.txt
 var licenses string
 
@@ -47,8 +49,8 @@ func main() {
 	}
 	switch mode {
 	case "--firewall-worker":
-		if len(os.Args) == 5 {
-			firewallWorker(os.Args[2], os.Args[3], os.Args[4])
+		if len(os.Args) == 7 {
+			firewallWorker(os.Args[2], os.Args[3], os.Args[4], firewallProfile(os.Args[5]), os.Args[6])
 		}
 	case "--check-proxy":
 		listener, server, err := startProxy()
@@ -100,7 +102,7 @@ func run(checkOnly, launchBoth bool) error {
 	port := listener.Addr().(*net.TCPAddr).Port
 	fmt.Println("抖音与网易云音乐 · 流量保护")
 	fmt.Println("请在 Windows 权限窗口选择“是”，用于开启临时出站过滤。")
-	control, reader, err := startFirewall(port)
+	control, reader, err := startFirewall(mediaFirewall, port)
 	if err != nil {
 		return err
 	}
@@ -170,10 +172,13 @@ func launchClient(app application, proxyAddr string) error {
 	if appRunning(filepath.Base(app.path)) {
 		return fmt.Errorf("%s正在运行。需要重新打开时，请先从托盘退出。", app.name)
 	}
-	proxyURL := "http://" + proxyAddr
-	cmd := exec.Command(app.path, "--proxy-server="+proxyURL)
+	cmd := exec.Command(app.path)
 	cmd.Dir = filepath.Dir(app.path)
-	cmd.Env = append(os.Environ(), "HTTP_PROXY="+proxyURL, "HTTPS_PROXY="+proxyURL, "ALL_PROXY="+proxyURL, "NO_PROXY=")
+	if proxyAddr != "" {
+		proxyURL := "http://" + proxyAddr
+		cmd.Args = append(cmd.Args, "--proxy-server="+proxyURL)
+		cmd.Env = append(os.Environ(), "HTTP_PROXY="+proxyURL, "HTTPS_PROXY="+proxyURL, "ALL_PROXY="+proxyURL, "NO_PROXY=")
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("打开%s失败：%w", app.name, err)
 	}
@@ -197,7 +202,19 @@ func appRunning(name string) bool {
 	return false
 }
 
-func startFirewall(proxyPort int) (net.Conn, *bufio.Reader, error) {
+func wechatRunning() bool {
+	return appRunning(filepath.Base(wechatApp.path)) || appRunning("WeChatAppEx.exe")
+}
+
+func startFirewall(profile firewallProfile, proxyPort int) (net.Conn, *bufio.Reader, error) {
+	var wechatPlugins string
+	if profile == wechatFirewall {
+		configDir, err := os.UserConfigDir()
+		if err != nil {
+			return nil, nil, fmt.Errorf("找不到当前用户的微信插件目录：%w", err)
+		}
+		wechatPlugins = filepath.Join(configDir, "Tencent", "xwechat", "xplugin", "Plugins")
+	}
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		return nil, nil, err
@@ -212,7 +229,9 @@ func startFirewall(proxyPort int) (net.Conn, *bufio.Reader, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	args := "--firewall-worker " + listener.Addr().String() + " " + token + " " + strconv.Itoa(proxyPort)
+	args := windows.ComposeCommandLine([]string{
+		"--firewall-worker", listener.Addr().String(), token, strconv.Itoa(proxyPort), string(profile), wechatPlugins,
+	})
 	if err := windows.ShellExecute(0, windows.StringToUTF16Ptr("runas"), windows.StringToUTF16Ptr(exe), windows.StringToUTF16Ptr(args), nil, windows.SW_HIDE); err != nil {
 		return nil, nil, fmt.Errorf("Windows 未授予管理员权限（%w）", err)
 	}

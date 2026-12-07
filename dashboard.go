@@ -50,13 +50,22 @@ type dashboardEvent struct {
 	Target string `json:"target,omitempty"`
 }
 
+type dashboardProtection struct {
+	phase  dashboardPhase
+	worker *net.TCPConn
+}
+
+func (p *dashboardProtection) busy() bool {
+	return p.phase == modeEnabling || p.phase == modeDisabling
+}
+
 type dashboard struct {
 	window   *walk.MainWindow
 	view     *edge.Chromium
 	ready    bool
 	proxy    *mediaProxy
-	worker   *net.TCPConn
-	phase    dashboardPhase
+	media    dashboardProtection
+	wechat   dashboardProtection
 	notice   string
 	entries  []dashboardEvent
 	launched [2]bool
@@ -85,7 +94,10 @@ func openDashboard(previousPort int) {
 		walk.MsgBox(nil, dashboardTitle, err.Error(), walk.MsgBoxIconError)
 		return
 	}
-	ui := &dashboard{phase: modeOff, recent: make(map[string]time.Time), stopUI: make(chan struct{})}
+	ui := &dashboard{
+		media: dashboardProtection{phase: modeOff}, wechat: dashboardProtection{phase: modeOff},
+		recent: make(map[string]time.Time), stopUI: make(chan struct{}),
+	}
 	if err := ui.create(dashboardTitle); err != nil {
 		walk.MsgBox(nil, dashboardTitle, "窗口启动失败。\r\n"+err.Error(), walk.MsgBoxIconError)
 		return
@@ -106,8 +118,10 @@ func openDashboard(previousPort int) {
 	ui.view.NavigateToString(dashboardHTML())
 	ui.window.Run()
 	close(ui.stopUI)
-	if ui.worker != nil {
-		ui.worker.Close()
+	for _, protection := range []*dashboardProtection{&ui.media, &ui.wechat} {
+		if protection.worker != nil {
+			protection.worker.Close()
+		}
 	}
 	proxy.close()
 }
@@ -175,9 +189,16 @@ func (ui *dashboard) create(title string) error {
 		if reason != walk.CloseReasonUser {
 			return
 		}
-		if ui.phase == modeEnabling || ui.phase == modeDisabling {
+		if ui.media.busy() || ui.wechat.busy() {
 			*cancel = true
 			return
+		}
+		if ui.wechat.phase == modeOn && wechatRunning() {
+			result := walk.MsgBox(ui.window, "退出 IPv6 媒体助手", "退出会关闭保护，微信可能恢复使用 IPv4。要退出吗？", walk.MsgBoxYesNo|walk.MsgBoxDefButton2|walk.MsgBoxIconQuestion)
+			*cancel = result != win.IDYES
+			if *cancel {
+				return
+			}
 		}
 		if ui.hasLaunchedClients() {
 			result := walk.MsgBox(ui.window, "退出 IPv6 媒体助手", "退出会断开通过助手启动的客户端。要退出吗？", walk.MsgBoxYesNo|walk.MsgBoxDefButton2|walk.MsgBoxIconQuestion)
@@ -206,8 +227,12 @@ func (ui *dashboard) handleMessage(message string) {
 		ui.render()
 	case "toggle":
 		if ui.proxy != nil {
-			ui.toggle()
+			ui.toggle(&ui.media, mediaFirewall)
 		}
+	case "wechat.toggle":
+		ui.toggle(&ui.wechat, wechatFirewall)
+	case "wechat.open":
+		ui.openWeChat()
 	case "client.0", "client.1":
 		if ui.proxy != nil {
 			ui.openClient(int(message[len(message)-1] - '0'))
@@ -221,51 +246,76 @@ func (ui *dashboard) render() {
 	}
 	state := struct {
 		Mode       dashboardPhase   `json:"mode"`
+		WeChat     dashboardPhase   `json:"wechat"`
 		Notice     string           `json:"notice"`
 		Events     []dashboardEvent `json:"events"`
 		ImageLimit int              `json:"imageLimit"`
 		Period     int              `json:"period"`
-	}{ui.phase, ui.notice, ui.entries, ipv4WindowBytes >> 20, int(ipv4WindowLength / time.Minute)}
+	}{ui.media.phase, ui.wechat.phase, ui.notice, ui.entries, ipv4WindowBytes >> 20, int(ipv4WindowLength / time.Minute)}
 	data, _ := json.Marshal(state)
 	ui.view.Eval("window.renderDashboard?.(" + string(data) + ")")
 }
 
-func (ui *dashboard) toggle() {
-	switch ui.phase {
+func (ui *dashboard) toggle(protection *dashboardProtection, profile firewallProfile) {
+	if ui.media.busy() || ui.wechat.busy() {
+		return
+	}
+	switch protection.phase {
 	case modeOff:
-		for _, app := range apps {
+		targets := apps
+		if profile == wechatFirewall {
+			targets = []application{wechatApp}
+			if wechatRunning() {
+				message := "请先从托盘完全退出微信，再开启微信 IPv6 保护。"
+				ui.addEntry("info", message, "", message)
+				return
+			}
+		}
+		for _, app := range targets {
 			if _, err := os.Stat(app.path); err != nil {
 				message := fmt.Sprintf("找不到%s", app.name)
 				ui.addEntry("blocked", message, "", message)
 				return
 			}
 		}
-		ui.updateMode(modeEnabling)
-		ui.proxy.setProtected(true)
-		go ui.enable()
+		ui.updateMode(protection, modeEnabling)
+		if profile == mediaFirewall {
+			ui.proxy.setProtected(true)
+		}
+		go ui.enable(protection, profile)
 	case modeOn:
-		ui.updateMode(modeDisabling)
-		if err := ui.worker.CloseWrite(); err != nil {
-			ui.worker.Close()
+		ui.updateMode(protection, modeDisabling)
+		if err := protection.worker.CloseWrite(); err != nil {
+			protection.worker.Close()
 		}
 	}
 }
 
-func (ui *dashboard) enable() {
-	port := ui.proxy.listener.Addr().(*net.TCPAddr).Port
-	conn, reader, err := startFirewall(port)
+func (ui *dashboard) enable(protection *dashboardProtection, profile firewallProfile) {
+	port := 0
+	label := "微信 IPv6 保护"
+	if profile == mediaFirewall {
+		port = ui.proxy.listener.Addr().(*net.TCPAddr).Port
+		label = "流量保护"
+	}
+	conn, reader, err := startFirewall(profile, port)
 	if err != nil {
-		ui.proxy.setProtected(false)
+		if profile == mediaFirewall {
+			ui.proxy.setProtected(false)
+		}
 		ui.onUI(func() {
-			ui.updateMode(modeOff)
-			ui.addEntry("blocked", err.Error(), "", "流量保护未开启，详情见连接记录")
+			ui.updateMode(protection, modeOff)
+			ui.addEntry("blocked", err.Error(), "", label+"未开启，详情见连接记录")
 		})
 		return
 	}
 	ui.onUI(func() {
-		ui.worker = conn.(*net.TCPConn)
-		ui.updateMode(modeOn)
-		ui.addEntry("info", "流量保护已开启", "", "")
+		protection.worker = conn.(*net.TCPConn)
+		ui.updateMode(protection, modeOn)
+		ui.addEntry("info", label+"已开启", "", "")
+		if profile == wechatFirewall {
+			return
+		}
 		for i, app := range apps {
 			if !ui.launched[i] && appRunning(filepath.Base(app.path)) {
 				ui.addEntry("info", app.name+"已在运行。若图片加载失败，请从托盘退出后在这里打开。", "", "")
@@ -283,27 +333,29 @@ func (ui *dashboard) enable() {
 		ui.onUI(func() { ui.addEntry("blocked", message, "", "") })
 	}
 	conn.Close()
-	ui.proxy.setProtected(false)
+	if profile == mediaFirewall {
+		ui.proxy.setProtected(false)
+	}
 	ui.onUI(func() {
-		wasDisabling := ui.phase == modeDisabling
-		ui.worker = nil
-		ui.updateMode(modeOff)
+		wasDisabling := protection.phase == modeDisabling
+		protection.worker = nil
+		ui.updateMode(protection, modeOff)
 		if wasDisabling && stopped {
-			ui.addEntry("info", "流量保护已关闭，已恢复 Windows 的联网设置", "", "")
+			ui.addEntry("info", label+"已关闭，已恢复 Windows 的联网设置", "", "")
 		} else {
-			ui.addEntry("blocked", "流量保护已断开", "", "流量保护已断开，可点击开关重新开启")
+			ui.addEntry("blocked", label+"已断开", "", label+"已断开，可点击开关重新开启")
 		}
 	})
 }
 
-func (ui *dashboard) updateMode(phase dashboardPhase) {
-	ui.phase = phase
+func (ui *dashboard) updateMode(protection *dashboardProtection, phase dashboardPhase) {
+	protection.phase = phase
 	ui.notice = ""
 	ui.render()
 }
 
 func (ui *dashboard) openClient(index int) {
-	if ui.phase == modeEnabling || ui.phase == modeDisabling {
+	if ui.media.busy() {
 		return
 	}
 	app := apps[index]
@@ -313,6 +365,17 @@ func (ui *dashboard) openClient(index int) {
 	}
 	ui.launched[index] = true
 	ui.addEntry("info", "正在打开"+app.name, "", "")
+}
+
+func (ui *dashboard) openWeChat() {
+	if ui.wechat.phase != modeOn {
+		return
+	}
+	if err := launchClient(wechatApp, ""); err != nil {
+		ui.addEntry("info", err.Error(), "", "")
+		return
+	}
+	ui.addEntry("info", "正在打开微信", "", "")
 }
 
 func (ui *dashboard) hasLaunchedClients() bool {
@@ -370,7 +433,7 @@ func (ui *dashboard) proxyEvent(host, detail string) {
 			kind = "fallback"
 		case strings.Contains(detail, "阻止"), strings.Contains(detail, "额度"), strings.Contains(detail, "上限"), strings.Contains(detail, "失败"):
 			kind = "blocked"
-			if ui.phase == modeOn {
+			if ui.media.phase == modeOn {
 				notice = detail
 			}
 		}

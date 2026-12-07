@@ -89,6 +89,9 @@
     .policy h3 { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; font-weight: 680; }
     .policy p { margin-top: 3px; color: var(--muted); font-size: 11px; }
     .protocol { color: #3b49ae; padding: 1px 5px; background: var(--blue-soft); border: 1px solid #e1e5ff; border-radius: 4px; font: 10px/1.45 var(--mono); white-space: nowrap; }
+    .wechat-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; }
+    .wechat-actions .switch { min-width: auto; min-height: 31px; gap: 6px; padding-inline: 6px; }
+    .wechat-actions .switch:focus-visible { outline-color: var(--blue); }
     .budget { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding-top: 9px; color: var(--muted); font-size: 11px; }
     .budget strong { color: #252e59; font: 640 14px/1.4 var(--mono); white-space: nowrap; }
     .notice { display: flex; align-items: flex-start; gap: 7px; margin-bottom: 7px; padding: 7px 9px; border: 1px solid #f0dfc9; border-radius: 7px; background: var(--alert-surface); color: var(--alert-ink); font-size: 11px; animation: enter .18s ease-out both; overflow-wrap: anywhere; }
@@ -160,6 +163,14 @@
             <div class="policy"><h3>视频与音乐 <span class="protocol">IPv6</span></h3><p>视频播放、音乐下载只走 IPv6</p></div>
             <div class="policy"><h3>头像与封面 <span class="protocol">IPv6 / IPv4</span></h3><p>查不到 IPv6 时限量使用 IPv4</p></div>
             <div class="budget"><span id="budget-period">图片额度</span><strong id="budget"></strong></div>
+            <div class="policy">
+              <h3>微信附件 <span class="protocol">IPv6</span></h3>
+              <p id="wechat-hint" role="status">保护适用于整个微信。请先从托盘退出微信。</p>
+              <div class="wechat-actions">
+                <button class="switch" id="wechat-toggle" type="button" role="switch" aria-label="微信 IPv6 保护" aria-checked="false" aria-disabled="false"><span class="switch-track" aria-hidden="true"></span><span id="wechat-toggle-text">开启保护</span></button>
+                <button class="client" id="wechat-open" type="button" hidden>打开微信<span class="open-mark" aria-hidden="true">↗</span></button>
+              </div>
+            </div>
           </div>
         </aside>
       </div>
@@ -172,10 +183,17 @@
       on: ['保护已开启', 'IPv6 优先，图片按需限量回退', '关闭保护'],
       stopping: ['正在关闭', '正在撤销临时联网规则', '正在关闭']
     };
+    const wechatLabels = {
+      off: ['保护适用于整个微信。请先从托盘退出微信。', '开启保护'],
+      starting: ['如有 Windows 权限提示，请选择「是」', '正在开启'],
+      on: ['微信仅可连接 IPv6，发送时请保持保护开启。', '关闭保护'],
+      stopping: ['正在恢复微信的联网设置', '正在关闭']
+    };
     const types = {info: '状态', ipv6: 'IPv6', fallback: '图片回退', blocked: '已拦截'};
     const get = id => document.getElementById(id);
     const send = action => window.chrome?.webview?.postMessage(action);
     const toggle = get('toggle');
+    const wechatToggle = get('wechat-toggle');
     const clients = [...document.querySelectorAll('[data-client]')];
     const filters = [...document.querySelectorAll('[data-filter]')];
     let selected = 'all';
@@ -216,9 +234,16 @@
       get('hint').textContent = hint;
       get('toggle-text').textContent = action;
       const busy = snapshot.mode === 'starting' || snapshot.mode === 'stopping';
-      toggle.setAttribute('aria-disabled', busy);
+      const wechatBusy = snapshot.wechat === 'starting' || snapshot.wechat === 'stopping';
+      toggle.setAttribute('aria-disabled', busy || wechatBusy);
       toggle.setAttribute('aria-checked', ['on', 'stopping'].includes(snapshot.mode));
       clients.forEach(button => { button.disabled = busy; });
+      const [wechatHint, wechatAction] = wechatLabels[snapshot.wechat];
+      get('wechat-hint').textContent = wechatHint;
+      get('wechat-toggle-text').textContent = wechatAction;
+      wechatToggle.setAttribute('aria-disabled', busy || wechatBusy);
+      wechatToggle.setAttribute('aria-checked', ['on', 'stopping'].includes(snapshot.wechat));
+      get('wechat-open').hidden = snapshot.wechat !== 'on';
       get('notice').textContent = snapshot.notice;
       get('notice').hidden = !snapshot.notice;
       get('budget').textContent = `${snapshot.imageLimit} MiB`;
@@ -227,11 +252,17 @@
       renderEntries();
     };
 
-    toggle.addEventListener('click', () => {
-      if (toggle.getAttribute('aria-disabled') === 'true') return;
-      toggle.setAttribute('aria-disabled', 'true');
-      send('toggle');
-    });
+    function bindToggle(button, action) {
+      button.addEventListener('click', () => {
+        if (button.getAttribute('aria-disabled') === 'true') return;
+        toggle.setAttribute('aria-disabled', 'true');
+        wechatToggle.setAttribute('aria-disabled', 'true');
+        send(action);
+      });
+    }
+    bindToggle(toggle, 'toggle');
+    bindToggle(wechatToggle, 'wechat.toggle');
+    get('wechat-open').addEventListener('click', () => send('wechat.open'));
     clients.forEach(button => button.addEventListener('click', () => send(`client.${button.dataset.client}`)));
     filters.forEach(button => button.addEventListener('click', () => {
       selected = button.dataset.filter;

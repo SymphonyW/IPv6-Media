@@ -17,10 +17,21 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func firewallWorker(controlAddr, token, proxyPortText string) {
+type firewallProfile string
+
+const (
+	mediaFirewall  firewallProfile = "media"
+	wechatFirewall firewallProfile = "wechat"
+)
+
+func firewallWorker(controlAddr, token, proxyPortText string, profile firewallProfile, wechatPlugins string) {
 	addr, addrErr := netip.ParseAddrPort(controlAddr)
 	port, portErr := strconv.ParseUint(proxyPortText, 10, 16)
-	if addrErr != nil || addr.Addr() != netip.MustParseAddr("127.0.0.1") || portErr != nil || port == 0 {
+	if addrErr != nil || addr.Addr() != netip.MustParseAddr("127.0.0.1") || portErr != nil {
+		return
+	}
+	if profile == mediaFirewall && port == 0 || profile == wechatFirewall && port != 0 ||
+		profile != mediaFirewall && profile != wechatFirewall {
 		return
 	}
 	conn, err := net.DialTimeout("tcp4", addr.String(), 3*time.Second)
@@ -32,7 +43,7 @@ func firewallWorker(controlAddr, token, proxyPortText string) {
 	if _, err := fmt.Fprintln(conn, token); err != nil {
 		return
 	}
-	session, appNames, err := installFilters(uint16(port))
+	session, appNames, err := installFilters(profile, uint16(port), wechatPlugins)
 	if err != nil {
 		fmt.Fprintln(conn, "ERROR", err)
 		return
@@ -75,8 +86,8 @@ func firewallWorker(controlAddr, token, proxyPortText string) {
 				}
 				lastMessage[name] = now
 				conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-				message := "尝试绕过助手直接走 IPv4，已拦截"
-				if ip.IsLoopback() {
+				message := "尝试使用 IPv4，已拦截"
+				if ip.Is6() && ip.IsLoopback() {
 					message = "尝试连接其他本机端口，已拦截"
 				}
 				if _, err := fmt.Fprintf(conn, "[%s] %s%s（%s）\n", now.Format("15:04:05"), name, message, event.RemoteAddr); err != nil {
@@ -88,12 +99,27 @@ func firewallWorker(controlAddr, token, proxyPortText string) {
 	}
 }
 
-func installFilters(proxyPort uint16) (*wf.Session, map[string]string, error) {
-	session, err := wf.New(&wf.Options{Name: "Media IPv6 only", Dynamic: true})
+func installFilters(profile firewallProfile, proxyPort uint16, wechatPlugins string) (*wf.Session, map[string]string, error) {
+	name := "Media IPv6 only"
+	sublayerID := "{56f0289d-ca10-4a39-ad86-aa9b7cea8d63}"
+	if profile == wechatFirewall {
+		name = "WeChat IPv6 only"
+		sublayerID = "{ec58d9a4-4b19-4ae8-b0fd-e13a985882aa}"
+	}
+	id, err := windows.GUIDFromString(sublayerID)
 	if err != nil {
 		return nil, nil, err
 	}
-	appNames, err := addFilters(session, proxyPort)
+	session, err := wf.New(&wf.Options{Name: name, Dynamic: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	sublayer := wf.SublayerID(id)
+	if err := session.AddSublayer(&wf.Sublayer{ID: sublayer, Name: name, Weight: 0xffff}); err != nil {
+		session.Close()
+		return nil, nil, fmt.Errorf("创建临时过滤器失败，请检查是否已打开另一份工具：%w", err)
+	}
+	appNames, err := addFilters(session, sublayer, name, profile, proxyPort, wechatPlugins)
 	if err != nil {
 		session.Close()
 		return nil, nil, err
@@ -101,23 +127,26 @@ func installFilters(proxyPort uint16) (*wf.Session, map[string]string, error) {
 	return session, appNames, nil
 }
 
-func addFilters(session *wf.Session, proxyPort uint16) (map[string]string, error) {
-	id, err := windows.GUIDFromString("{56f0289d-ca10-4a39-ad86-aa9b7cea8d63}")
-	if err != nil {
-		return nil, err
+func addFilters(session *wf.Session, sublayer wf.SublayerID, name string, profile firewallProfile, proxyPort uint16, wechatPlugins string) (map[string]string, error) {
+	targets := apps
+	if profile == wechatFirewall {
+		targets = []application{wechatApp}
 	}
-	sublayer := wf.SublayerID(id)
-	if err := session.AddSublayer(&wf.Sublayer{ID: sublayer, Name: "Media IPv6 only", Weight: 0xffff}); err != nil {
-		return nil, fmt.Errorf("创建临时过滤器失败，请检查是否已打开另一份工具：%w", err)
-	}
-	loopback := netip.IPv6Loopback()
-	mapped := netip.MustParsePrefix("::ffff:0:0/96")
+	blocks := firewallRules(proxyPort)
 	appNames := make(map[string]string)
-	for _, app := range apps {
+	for _, app := range targets {
 		if _, err := os.Stat(app.path); err != nil {
 			return nil, err
 		}
-		err := filepath.WalkDir(filepath.Dir(app.path), func(path string, d fs.DirEntry, err error) error {
+		dirs := []string{filepath.Dir(app.path)}
+		if profile == wechatFirewall && wechatPlugins != "" {
+			if _, err := os.Stat(wechatPlugins); err == nil {
+				dirs = append(dirs, wechatPlugins)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+		}
+		addExecutable := func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.EqualFold(filepath.Ext(path), ".exe") {
 				return err
 			}
@@ -128,34 +157,53 @@ func addFilters(session *wf.Session, proxyPort uint16) (map[string]string, error
 			if appID == "" {
 				return errors.New("无法确定程序路径：" + path)
 			}
-			appNames[strings.ToLower(appID)] = app.name
+			normalizedID := strings.ToLower(appID)
+			if _, exists := appNames[normalizedID]; exists {
+				return nil
+			}
 			appMatch := &wf.Match{Field: wf.FieldALEAppID, Op: wf.MatchTypeEqual, Value: appID}
-			localMatch := &wf.Match{Field: wf.FieldIPRemoteAddress, Op: wf.MatchTypeEqual, Value: loopback}
-			for _, rule := range []struct {
-				layer wf.LayerID
-				match []*wf.Match
-			}{
-				{wf.LayerALEAuthConnectV4, []*wf.Match{appMatch}},
-				{wf.LayerALEAuthConnectV6, []*wf.Match{appMatch, {Field: wf.FieldIPRemoteAddress, Op: wf.MatchTypeEqual, Value: mapped}}},
-				{wf.LayerALEAuthConnectV6, []*wf.Match{appMatch, localMatch, {Field: wf.FieldIPRemotePort, Op: wf.MatchTypeNotEqual, Value: proxyPort}}},
-				{wf.LayerALEAuthConnectV6, []*wf.Match{appMatch, localMatch, {Field: wf.FieldIPProtocol, Op: wf.MatchTypeNotEqual, Value: uint8(6)}}},
-			} {
+			for _, block := range blocks {
 				key, err := windows.GenerateGUID()
 				if err != nil {
 					return err
 				}
 				if err := session.AddRule(&wf.Rule{
-					ID: wf.RuleID(key), Name: "Media IPv6 only - " + filepath.Base(path), Layer: rule.layer,
-					Sublayer: sublayer, Weight: 1, Conditions: rule.match, Action: wf.ActionBlock, HardAction: true,
+					ID: wf.RuleID(key), Name: name + " - " + filepath.Base(path), Layer: block.Layer,
+					Sublayer: sublayer, Weight: 1, Conditions: append([]*wf.Match{appMatch}, block.Conditions...),
+					Action: wf.ActionBlock, HardAction: true,
 				}); err != nil {
 					return fmt.Errorf("%s：%w", filepath.Base(path), err)
 				}
 			}
+			appNames[normalizedID] = app.name
 			return nil
-		})
-		if err != nil {
-			return nil, err
+		}
+		for _, dir := range dirs {
+			if err := filepath.WalkDir(dir, addExecutable); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return appNames, nil
+}
+
+func firewallRules(proxyPort uint16) []wf.Rule {
+	mapped := &wf.Match{Field: wf.FieldIPRemoteAddress, Op: wf.MatchTypeEqual, Value: netip.MustParsePrefix("::ffff:0:0/96")}
+	loopback := &wf.Match{Field: wf.FieldIPRemoteAddress, Op: wf.MatchTypeEqual, Value: netip.IPv6Loopback()}
+	blocks := []wf.Rule{
+		{Layer: wf.LayerALEAuthConnectV4},
+		{Layer: wf.LayerALEAuthConnectV6, Conditions: []*wf.Match{mapped}},
+	}
+	if proxyPort == 0 {
+		return append(blocks,
+			wf.Rule{Layer: wf.LayerALEAuthRecvAcceptV4},
+			wf.Rule{Layer: wf.LayerALEAuthRecvAcceptV6, Conditions: []*wf.Match{mapped}},
+			wf.Rule{Layer: wf.LayerALEAuthConnectV6, Conditions: []*wf.Match{loopback}},
+			wf.Rule{Layer: wf.LayerALEAuthRecvAcceptV6, Conditions: []*wf.Match{loopback}},
+		)
+	}
+	return append(blocks,
+		wf.Rule{Layer: wf.LayerALEAuthConnectV6, Conditions: []*wf.Match{loopback, {Field: wf.FieldIPRemotePort, Op: wf.MatchTypeNotEqual, Value: proxyPort}}},
+		wf.Rule{Layer: wf.LayerALEAuthConnectV6, Conditions: []*wf.Match{loopback, {Field: wf.FieldIPProtocol, Op: wf.MatchTypeNotEqual, Value: uint8(6)}}},
+	)
 }
