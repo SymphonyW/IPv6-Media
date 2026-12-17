@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -37,7 +36,7 @@ var apps = []application{
 	{"网易云音乐", `D:\CloudMusic\cloudmusic.exe`, "https://music.163.com/"},
 }
 
-var wechatApp = application{name: "微信", path: `D:\Weixin\Weixin.exe`}
+var wechatApp = application{name: "微信", path: `D:\Weixin\Weixin.exe`, website: "https://filehelper.weixin.qq.com/"}
 
 //go:embed licenses.txt
 var licenses string
@@ -49,8 +48,8 @@ func main() {
 	}
 	switch mode {
 	case "--firewall-worker":
-		if len(os.Args) == 7 {
-			firewallWorker(os.Args[2], os.Args[3], os.Args[4], firewallProfile(os.Args[5]), os.Args[6])
+		if len(os.Args) == 6 {
+			firewallWorker(os.Args[2], os.Args[3], firewallProfile(os.Args[4]), os.Args[5])
 		}
 	case "--check-proxy":
 		listener, server, err := startProxy()
@@ -88,7 +87,7 @@ func main() {
 	}
 }
 
-func run(checkOnly, launchBoth bool) error {
+func run(checkOnly, launchAll bool) error {
 	for _, app := range apps {
 		if _, err := os.Stat(app.path); err != nil {
 			return fmt.Errorf("找不到%s（%s）", app.name, app.path)
@@ -99,10 +98,9 @@ func run(checkOnly, launchBoth bool) error {
 		return err
 	}
 	defer server.Close()
-	port := listener.Addr().(*net.TCPAddr).Port
-	fmt.Println("抖音与网易云音乐 · 流量保护")
+	fmt.Println("抖音、网易云音乐与微信 · 流量保护")
 	fmt.Println("请在 Windows 权限窗口选择“是”，用于开启临时出站过滤。")
-	control, reader, err := startFirewall(mediaFirewall, port)
+	control, reader, err := startFirewall(allFirewall)
 	if err != nil {
 		return err
 	}
@@ -114,32 +112,31 @@ func run(checkOnly, launchBoth bool) error {
 		}
 		return nil
 	}
-	fmt.Println("退出工具会撤销临时规则。请先退出两个客户端。")
-	if launchBoth {
-		for _, app := range apps {
+	fmt.Println("退出工具会撤销临时规则。请先退出通过工具启动的客户端。")
+	targets := apps
+	if _, err := os.Stat(wechatApp.path); err == nil {
+		targets = append([]application{wechatApp}, apps...)
+	}
+	if launchAll {
+		for _, app := range targets {
 			launch(app, listener.Addr().String())
 		}
 	}
-	stopped := make(chan struct{})
 	go func() {
-		defer close(stopped)
 		scanner := bufio.NewScanner(reader)
 		for scanner.Scan() {
-			fmt.Printf("\n%s\n", scanner.Text())
+			if reason, ok := strings.CutPrefix(scanner.Text(), "RESTORED "); ok {
+				fmt.Printf("\n%s，已撤销直连过滤，本地代理继续使用 IPv6 优先策略。\n", reason)
+				return
+			}
 		}
-		fmt.Println("\n出站过滤已停止，客户端已恢复原来的联网方式。按 Enter 关闭此窗口。")
 	}()
 
 	readerInput := bufio.NewScanner(os.Stdin)
 	for {
-		fmt.Print("\n1 打开抖音　2 打开网易云音乐　3 都打开　4 检查 IPv6　0 结束\n> ")
+		fmt.Print("\n1 打开抖音　2 打开网易云音乐　3 全部打开　4 检查代理　5 打开微信　0 结束\n> ")
 		if !readerInput.Scan() {
 			return readerInput.Err()
-		}
-		select {
-		case <-stopped:
-			return nil
-		default:
 		}
 		switch strings.TrimSpace(readerInput.Text()) {
 		case "1":
@@ -147,14 +144,20 @@ func run(checkOnly, launchBoth bool) error {
 		case "2":
 			launch(apps[1], listener.Addr().String())
 		case "3":
-			for _, app := range apps {
+			for _, app := range targets {
 				launch(app, listener.Addr().String())
 			}
 		case "4":
 			checkProxy(listener.Addr().String())
+		case "5":
+			launch(wechatApp, listener.Addr().String())
 		case "0":
-			if appRunning(filepath.Base(apps[0].path)) || appRunning(filepath.Base(apps[1].path)) {
-				fmt.Println("请先从托盘完全退出抖音和网易云音乐，再结束流量保护。")
+			running := false
+			for _, app := range targets {
+				running = running || appRunning(filepath.Base(app.path))
+			}
+			if running {
+				fmt.Println("请先从托盘完全退出客户端，再结束流量保护。")
 				continue
 			}
 			return nil
@@ -202,13 +205,9 @@ func appRunning(name string) bool {
 	return false
 }
 
-func wechatRunning() bool {
-	return appRunning(filepath.Base(wechatApp.path)) || appRunning("WeChatAppEx.exe")
-}
-
-func startFirewall(profile firewallProfile, proxyPort int) (net.Conn, *bufio.Reader, error) {
+func startFirewall(profile firewallProfile) (net.Conn, *bufio.Reader, error) {
 	var wechatPlugins string
-	if profile == wechatFirewall {
+	if profile != mediaFirewall {
 		configDir, err := os.UserConfigDir()
 		if err != nil {
 			return nil, nil, fmt.Errorf("找不到当前用户的微信插件目录：%w", err)
@@ -230,7 +229,7 @@ func startFirewall(profile firewallProfile, proxyPort int) (net.Conn, *bufio.Rea
 		return nil, nil, err
 	}
 	args := windows.ComposeCommandLine([]string{
-		"--firewall-worker", listener.Addr().String(), token, strconv.Itoa(proxyPort), string(profile), wechatPlugins,
+		"--firewall-worker", listener.Addr().String(), token, string(profile), wechatPlugins,
 	})
 	if err := windows.ShellExecute(0, windows.StringToUTF16Ptr("runas"), windows.StringToUTF16Ptr(exe), windows.StringToUTF16Ptr(args), nil, windows.SW_HIDE); err != nil {
 		return nil, nil, fmt.Errorf("Windows 未授予管理员权限（%w）", err)
@@ -266,34 +265,42 @@ func checkProxy(addr string) bool {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	ok := true
-	for _, app := range apps {
+	for _, app := range append([]application{wechatApp}, apps...) {
 		resp, err := client.Get(app.website)
 		if err != nil {
-			fmt.Printf("%s首页 IPv6 测试失败。%v\n", app.name, err)
+			fmt.Printf("%s首页代理测试失败。%v\n", app.name, err)
 			ok = false
 			continue
 		}
 		resp.Body.Close()
-		fmt.Printf("%s首页经 IPv6 返回 HTTP %d。\n", app.name, resp.StatusCode)
+		fmt.Printf("%s首页经代理返回 HTTP %d。\n", app.name, resp.StatusCode)
 		ok = ok && resp.StatusCode < 500
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	target, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		fmt.Println("无法启动本机 IPv4 测试端点。", err)
+		return false
+	}
+	defer target.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp6", addr)
 	if err != nil {
 		return false
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(2 * time.Second))
-	fmt.Fprint(conn, "CONNECT 1.1.1.1:443 HTTP/1.1\r\nHost: 1.1.1.1:443\r\n\r\n")
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target.Addr(), target.Addr())
 	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
-	if err == nil {
-		defer response.Body.Close()
-		io.Copy(io.Discard, response.Body)
-		if response.StatusCode == 502 {
-			fmt.Println("代理已拒绝 IPv4 目标。")
-			return ok
-		}
+	if err != nil {
+		fmt.Println("本机 IPv4 代理测试失败。", err)
+		return false
 	}
-	return false
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		fmt.Printf("本机 IPv4 代理测试返回 HTTP %d。\n", response.StatusCode)
+		return false
+	}
+	fmt.Println("本机 IPv4 测试端点已通过代理连接。")
+	return ok
 }

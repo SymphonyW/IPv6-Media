@@ -2,11 +2,13 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"net"
 	"os"
 	"path/filepath"
@@ -31,7 +33,35 @@ var dashboardPage string
 var dashboardArtwork []byte
 
 func dashboardHTML() string {
-	return strings.Replace(dashboardPage, "__OPTICAL_ART__", base64.StdEncoding.EncodeToString(dashboardArtwork), 1)
+	return strings.NewReplacer(
+		"__OPTICAL_ART__", base64.StdEncoding.EncodeToString(dashboardArtwork),
+		"__DOUYIN_ICON__", launcherIcon(apps[0].path),
+		"__MUSIC_ICON__", launcherIcon(apps[1].path),
+		"__WECHAT_ICON__", launcherIcon(wechatApp.path),
+	).Replace(dashboardPage)
+}
+
+func launcherIcon(path string) string {
+	const size = 64
+	icon, err := walk.NewIconExtractedFromFileWithSize(path, 0, size)
+	if err != nil {
+		return ""
+	}
+	defer icon.Dispose()
+	bitmap, err := walk.NewBitmapFromIconForDPI(icon, walk.Size{Width: size, Height: size}, 96)
+	if err != nil {
+		return ""
+	}
+	defer bitmap.Dispose()
+	img, err := bitmap.ToImage()
+	if err != nil {
+		return ""
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, img); err != nil {
+		return ""
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data.Bytes())
 }
 
 type dashboardPhase string
@@ -41,6 +71,7 @@ const (
 	modeEnabling  dashboardPhase = "starting"
 	modeOn        dashboardPhase = "on"
 	modeDisabling dashboardPhase = "stopping"
+	modeRestored  dashboardPhase = "restored"
 )
 
 type dashboardEvent struct {
@@ -52,6 +83,7 @@ type dashboardEvent struct {
 
 type dashboardProtection struct {
 	phase  dashboardPhase
+	proxy  *mediaProxy
 	worker *net.TCPConn
 }
 
@@ -60,18 +92,18 @@ func (p *dashboardProtection) busy() bool {
 }
 
 type dashboard struct {
-	window   *walk.MainWindow
-	view     *edge.Chromium
-	ready    bool
-	proxy    *mediaProxy
-	media    dashboardProtection
-	wechat   dashboardProtection
-	notice   string
-	entries  []dashboardEvent
-	launched [2]bool
-	logMu    sync.Mutex
-	recent   map[string]time.Time
-	stopUI   chan struct{}
+	window         *walk.MainWindow
+	view           *edge.Chromium
+	ready          bool
+	media          dashboardProtection
+	wechat         dashboardProtection
+	notice         string
+	entries        []dashboardEvent
+	launched       [2]bool
+	wechatLaunched bool
+	logMu          sync.Mutex
+	recent         map[string]time.Time
+	stopUI         chan struct{}
 }
 
 func openDashboard(previousPort int) {
@@ -108,7 +140,16 @@ func openDashboard(previousPort int) {
 		ui.window.Dispose()
 		return
 	}
-	ui.proxy = proxy
+	defer proxy.close()
+	ui.media.proxy = proxy
+	wechatProxy, err := newMediaProxy(0, false, ui.proxyEvent)
+	if err != nil {
+		walk.MsgBox(ui.window, dashboardTitle, "无法启动微信本地代理。\r\n"+err.Error(), walk.MsgBoxIconError)
+		ui.window.Dispose()
+		return
+	}
+	defer wechatProxy.close()
+	ui.wechat.proxy = wechatProxy
 	if previousPort != 0 {
 		for i, app := range apps {
 			ui.launched[i] = appRunning(filepath.Base(app.path))
@@ -123,7 +164,6 @@ func openDashboard(previousPort int) {
 			protection.worker.Close()
 		}
 	}
-	proxy.close()
 }
 
 func isDifferentDashboardExecutable(hwnd win.HWND) bool {
@@ -145,7 +185,7 @@ func isDifferentDashboardExecutable(hwnd win.HWND) bool {
 
 func (ui *dashboard) create(title string) error {
 	var viewport *walk.Composite
-	bg := d.SolidColorBrush{Color: walk.RGB(245, 245, 247)}
+	bg := d.SolidColorBrush{Color: walk.RGB(255, 255, 255)}
 	config := d.MainWindow{
 		AssignTo: &ui.window, Title: title,
 		Size: d.Size{Width: 1020, Height: 670}, MinSize: d.Size{Width: 690, Height: 515},
@@ -179,7 +219,7 @@ func (ui *dashboard) create(title string) error {
 		_ = settings.PutIsStatusBarEnabled(false)
 	}
 	if controller := view.GetController().GetICoreWebView2Controller2(); controller != nil {
-		_ = controller.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 255, R: 245, G: 245, B: 247})
+		_ = controller.PutDefaultBackgroundColor(edge.COREWEBVIEW2_COLOR{A: 255, R: 255, G: 255, B: 255})
 	}
 	ui.view = view
 	viewport.SizeChanged().Attach(view.Resize)
@@ -193,13 +233,6 @@ func (ui *dashboard) create(title string) error {
 			*cancel = true
 			return
 		}
-		if ui.wechat.phase == modeOn && wechatRunning() {
-			result := walk.MsgBox(ui.window, "退出 IPv6 媒体助手", "退出会关闭保护，微信可能恢复使用 IPv4。要退出吗？", walk.MsgBoxYesNo|walk.MsgBoxDefButton2|walk.MsgBoxIconQuestion)
-			*cancel = result != win.IDYES
-			if *cancel {
-				return
-			}
-		}
 		if ui.hasLaunchedClients() {
 			result := walk.MsgBox(ui.window, "退出 IPv6 媒体助手", "退出会断开通过助手启动的客户端。要退出吗？", walk.MsgBoxYesNo|walk.MsgBoxDefButton2|walk.MsgBoxIconQuestion)
 			*cancel = result != win.IDYES
@@ -212,7 +245,7 @@ func styleCaption(hwnd win.HWND) {
 	const useImmersiveDarkMode = 20
 	const captionColor = 35
 	light := int32(0)
-	color := win.COLORREF(walk.RGB(251, 251, 253))
+	color := win.COLORREF(walk.RGB(255, 255, 255))
 	proc := windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
 	if proc.Find() == nil {
 		_, _, _ = proc.Call(uintptr(hwnd), useImmersiveDarkMode, uintptr(unsafe.Pointer(&light)), unsafe.Sizeof(light))
@@ -226,15 +259,17 @@ func (ui *dashboard) handleMessage(message string) {
 		ui.ready = true
 		ui.render()
 	case "toggle":
-		if ui.proxy != nil {
+		if ui.media.proxy != nil {
 			ui.toggle(&ui.media, mediaFirewall)
 		}
 	case "wechat.toggle":
-		ui.toggle(&ui.wechat, wechatFirewall)
+		if ui.wechat.proxy != nil {
+			ui.toggle(&ui.wechat, wechatFirewall)
+		}
 	case "wechat.open":
 		ui.openWeChat()
 	case "client.0", "client.1":
-		if ui.proxy != nil {
+		if ui.media.proxy != nil {
 			ui.openClient(int(message[len(message)-1] - '0'))
 		}
 	}
@@ -245,13 +280,11 @@ func (ui *dashboard) render() {
 		return
 	}
 	state := struct {
-		Mode       dashboardPhase   `json:"mode"`
-		WeChat     dashboardPhase   `json:"wechat"`
-		Notice     string           `json:"notice"`
-		Events     []dashboardEvent `json:"events"`
-		ImageLimit int              `json:"imageLimit"`
-		Period     int              `json:"period"`
-	}{ui.media.phase, ui.wechat.phase, ui.notice, ui.entries, ipv4WindowBytes >> 20, int(ipv4WindowLength / time.Minute)}
+		Mode   dashboardPhase   `json:"mode"`
+		WeChat dashboardPhase   `json:"wechat"`
+		Notice string           `json:"notice"`
+		Events []dashboardEvent `json:"events"`
+	}{ui.media.phase, ui.wechat.phase, ui.notice, ui.entries}
 	data, _ := json.Marshal(state)
 	ui.view.Eval("window.renderDashboard?.(" + string(data) + ")")
 }
@@ -265,11 +298,6 @@ func (ui *dashboard) toggle(protection *dashboardProtection, profile firewallPro
 		targets := apps
 		if profile == wechatFirewall {
 			targets = []application{wechatApp}
-			if wechatRunning() {
-				message := "请先从托盘完全退出微信，再开启微信 IPv6 保护。"
-				ui.addEntry("info", message, "", message)
-				return
-			}
 		}
 		for _, app := range targets {
 			if _, err := os.Stat(app.path); err != nil {
@@ -279,10 +307,11 @@ func (ui *dashboard) toggle(protection *dashboardProtection, profile firewallPro
 			}
 		}
 		ui.updateMode(protection, modeEnabling)
-		if profile == mediaFirewall {
-			ui.proxy.setProtected(true)
-		}
+		protection.proxy.setProtected(true)
 		go ui.enable(protection, profile)
+	case modeRestored:
+		protection.proxy.setProtected(false)
+		ui.updateMode(protection, modeOff)
 	case modeOn:
 		ui.updateMode(protection, modeDisabling)
 		if err := protection.worker.CloseWrite(); err != nil {
@@ -292,59 +321,64 @@ func (ui *dashboard) toggle(protection *dashboardProtection, profile firewallPro
 }
 
 func (ui *dashboard) enable(protection *dashboardProtection, profile firewallProfile) {
-	port := 0
-	label := "微信 IPv6 保护"
-	if profile == mediaFirewall {
-		port = ui.proxy.listener.Addr().(*net.TCPAddr).Port
-		label = "流量保护"
+	label := "抖音与网易云音乐"
+	if profile == wechatFirewall {
+		label = "微信"
 	}
-	conn, reader, err := startFirewall(profile, port)
+	conn, reader, err := startFirewall(profile)
 	if err != nil {
-		if profile == mediaFirewall {
-			ui.proxy.setProtected(false)
-		}
 		ui.onUI(func() {
-			ui.updateMode(protection, modeOff)
-			ui.addEntry("blocked", err.Error(), "", label+"未开启，详情见连接记录")
+			ui.updateMode(protection, modeRestored)
+			ui.addEntry("info", err.Error(), "", label+"的本地代理已开启，直连由客户端处理。")
 		})
 		return
 	}
 	ui.onUI(func() {
 		protection.worker = conn.(*net.TCPConn)
 		ui.updateMode(protection, modeOn)
-		ui.addEntry("info", label+"已开启", "", "")
+		ui.addEntry("info", label+"已启用 IPv6 优先", "", "")
 		if profile == wechatFirewall {
+			if !ui.wechatLaunched && appRunning(filepath.Base(wechatApp.path)) {
+				ui.addEntry("info", "微信已在运行。从托盘退出后，可在快捷启动中重新打开以使用本地代理。", "", "")
+			}
 			return
 		}
 		for i, app := range apps {
 			if !ui.launched[i] && appRunning(filepath.Base(app.path)) {
-				ui.addEntry("info", app.name+"已在运行。若图片加载失败，请从托盘退出后在这里打开。", "", "")
+				ui.addEntry("info", app.name+"已在运行。从托盘退出后，可在快捷启动中重新打开以使用本地代理。", "", "")
 			}
 		}
 	})
 	scanner := bufio.NewScanner(reader)
-	stopped := false
+	var restoreReason string
 	for scanner.Scan() {
 		message := scanner.Text()
+		if reason, ok := strings.CutPrefix(message, "RESTORED "); ok {
+			restoreReason = reason
+			break
+		}
 		if message == "STOPPED" {
-			stopped = true
 			break
 		}
 		ui.onUI(func() { ui.addEntry("blocked", message, "", "") })
 	}
 	conn.Close()
-	if profile == mediaFirewall {
-		ui.proxy.setProtected(false)
-	}
 	ui.onUI(func() {
 		wasDisabling := protection.phase == modeDisabling
 		protection.worker = nil
-		ui.updateMode(protection, modeOff)
-		if wasDisabling && stopped {
-			ui.addEntry("info", label+"已关闭，已恢复 Windows 的联网设置", "", "")
-		} else {
-			ui.addEntry("blocked", label+"已断开", "", label+"已断开，可点击开关重新开启")
+		if wasDisabling {
+			protection.proxy.setProtected(false)
+			ui.updateMode(protection, modeOff)
+			ui.addEntry("info", label+"已恢复 Windows 的联网设置", "", "")
+			return
 		}
+		ui.updateMode(protection, modeRestored)
+		if restoreReason != "" {
+			message := restoreReason + "。已恢复直连，本地代理继续使用 IPv6 优先策略。"
+			ui.addEntry("info", message, "", message)
+			return
+		}
+		ui.addEntry("info", label+"的直连过滤已停止，本地代理继续使用 IPv6 优先策略。", "", "")
 	})
 }
 
@@ -359,7 +393,7 @@ func (ui *dashboard) openClient(index int) {
 		return
 	}
 	app := apps[index]
-	if err := launchClient(app, ui.proxy.listener.Addr().String()); err != nil {
+	if err := launchClient(app, ui.media.proxy.listener.Addr().String()); err != nil {
 		ui.addEntry("info", err.Error(), "", "")
 		return
 	}
@@ -368,17 +402,21 @@ func (ui *dashboard) openClient(index int) {
 }
 
 func (ui *dashboard) openWeChat() {
-	if ui.wechat.phase != modeOn {
+	if ui.wechat.busy() || ui.wechat.proxy == nil {
 		return
 	}
-	if err := launchClient(wechatApp, ""); err != nil {
+	if err := launchClient(wechatApp, ui.wechat.proxy.listener.Addr().String()); err != nil {
 		ui.addEntry("info", err.Error(), "", "")
 		return
 	}
+	ui.wechatLaunched = true
 	ui.addEntry("info", "正在打开微信", "", "")
 }
 
 func (ui *dashboard) hasLaunchedClients() bool {
+	if ui.wechatLaunched && appRunning(filepath.Base(wechatApp.path)) {
+		return true
+	}
 	for index, app := range apps {
 		if ui.launched[index] && appRunning(filepath.Base(app.path)) {
 			return true
@@ -429,11 +467,11 @@ func (ui *dashboard) proxyEvent(host, detail string) {
 		switch {
 		case strings.HasPrefix(detail, "IPv6 已连接"):
 			kind = "ipv6"
-		case strings.HasPrefix(detail, "图片已使用"):
+		case strings.HasPrefix(detail, "IPv4 已连接"):
 			kind = "fallback"
-		case strings.Contains(detail, "阻止"), strings.Contains(detail, "额度"), strings.Contains(detail, "上限"), strings.Contains(detail, "失败"):
+		case strings.Contains(detail, "阻止"), strings.Contains(detail, "异常"), strings.Contains(detail, "失败"):
 			kind = "blocked"
-			if ui.media.phase == modeOn {
+			if ui.media.phase != modeOff || ui.wechat.phase != modeOff {
 				notice = detail
 			}
 		}

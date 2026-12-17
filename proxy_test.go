@@ -2,17 +2,19 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
 )
 
-func TestToggleRejectsIPv4AndClosesOpenTunnel(t *testing.T) {
+func TestToggleClosesOldTunnelAndAllowsIPv4Targets(t *testing.T) {
 	ipv4, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -65,9 +67,44 @@ func TestToggleRejectsIPv4AndClosesOpenTunnel(t *testing.T) {
 	if _, err := in.ReadByte(); err != io.EOF {
 		t.Fatalf("old tunnel was not closed after enabling: %v", err)
 	}
-	connect(http.StatusBadGateway)
+	connect(http.StatusOK)
 	proxy.setProtected(false)
 	connect(http.StatusOK)
+}
+
+func TestIPv4ProxyTransfersRequestAndResponseWithoutLimit(t *testing.T) {
+	const size = 33 << 20
+	payload := bytes.Repeat([]byte("a"), size)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, err := io.Copy(io.Discard, r.Body)
+		if err != nil || n != size {
+			t.Errorf("received %d bytes: %v", n, err)
+		}
+		if _, err := w.Write(payload); err != nil {
+			t.Errorf("response transfer failed: %v", err)
+		}
+	}))
+	defer origin.Close()
+	proxy, err := newMediaProxy(0, true, func(string, string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.close()
+	proxyURL := &url.URL{Scheme: "http", Host: proxy.listener.Addr().String()}
+	client := &http.Client{
+		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
+		Timeout:   10 * time.Second,
+	}
+	defer client.CloseIdleConnections()
+	resp, err := client.Post(origin.URL+"/file", "application/octet-stream", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	n, err := io.Copy(io.Discard, resp.Body)
+	if err != nil || n != size || resp.StatusCode != http.StatusOK {
+		t.Fatalf("response: HTTP %d, %d bytes: %v", resp.StatusCode, n, err)
+	}
 }
 
 func TestNormalConnectUsesSystemProxy(t *testing.T) {

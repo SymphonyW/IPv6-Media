@@ -8,110 +8,211 @@
   <style>
     :root {
       color-scheme: light;
-      --paper: #f5f5f7;
-      --panel: #fff;
-      --ink: #14192d;
-      --muted: #60677a;
-      --line: #e3e5ed;
-      --blue: #3c48c7;
-      --blue-soft: #eef0ff;
-      --indigo: #111638;
-      --alert-ink: #884c18;
-      --alert-surface: #fff4e6;
+      --ink: #172039;
+      --muted: #626e84;
+      --line: #e6eaf1;
+      --blue: #415ad9;
+      --panel: #f6f8fc;
       --mono: 'Cascadia Mono', Consolas, monospace;
-      font: 14px/1.5 'Segoe UI Variable', 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
+      font: 14px/1.5 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
       color: var(--ink);
-      background: var(--paper);
+      background: #fff;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; }
+    body, h1, h2, h3, p, dl, dd { margin: 0; }
     [hidden] { display: none !important; }
-    h1, h2, h3, p { margin: 0; }
     button { font: inherit; color: inherit; cursor: pointer; }
-    button:disabled, button[aria-disabled="true"] { opacity: .7; cursor: default; }
-    button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
-    .shell { min-height: 100vh; display: flex; flex-direction: column; }
-    .frame { width: 100%; max-width: 1210px; margin: 0 auto; padding-inline: 34px; }
-    .toolbar { background: #fbfbfd; border-bottom: 1px solid var(--line); }
-    .toolbar-inner { min-height: 67px; display: flex; justify-content: space-between; align-items: center; gap: 14px; }
-    .brand { display: flex; align-items: center; gap: 10px; flex: none; font-weight: 720; letter-spacing: -.025em; white-space: nowrap; }
-    .brand-mark { display: grid; place-items: center; width: 33px; height: 33px; border-radius: 10px; background: #272f90; color: white; font: 700 18px/1 var(--mono); }
-    .apps { display: flex; align-items: center; gap: 7px; }
-    .client { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 4px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #333b54; font-size: 12px; font-weight: 620; white-space: nowrap; transition: background .16s, border-color .16s, color .16s; }
-    .client:hover:not(:disabled) { color: var(--blue); background: var(--blue-soft); border-color: #dce0ff; }
-    .client .open-mark { color: #737d9d; font: 13px/1 'Segoe UI', sans-serif; }
-    main.frame { flex: 1; min-width: 0; padding-top: 25px; padding-bottom: 25px; }
-    .hero { position: relative; isolation: isolate; min-height: 219px; display: flex; align-items: center; overflow: hidden; border-radius: 18px; background: var(--indigo); color: white; animation: enter .28s ease-out both; }
-    .hero-art { z-index: -2; position: absolute; inset: 0 0 0 auto; width: 67%; height: 100%; object-fit: cover; object-position: 72% 50%; transition: transform .45s ease, opacity .35s ease; opacity: .84; }
-    .hero::after { content: ''; position: absolute; z-index: -1; inset: 0; background: linear-gradient(90deg, #111638 0%, #111638 34%, #111638e8 42%, #11163820 64%, #12153902 100%); pointer-events: none; }
-    .shell[data-mode="on"] .hero-art { opacity: 1; transform: scale(1.015); }
-    .hero-content { width: 58%; padding: 24px 0 25px 30px; }
-    .state { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; border: 1px solid #aab5ff46; border-radius: 100px; background: #2a3171c7; color: #e3e7ff; font-size: 11px; font-weight: 620; }
-    .state-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: #aeb5cd; }
-    [data-mode="on"] .state-dot { background: #c7d4ff; box-shadow: 0 0 0 3px #bdccff21; }
-    h1 { margin-top: 9px; font-size: clamp(29px, 5vw, 40px); font-weight: 740; letter-spacing: -.045em; line-height: 1.17; }
-    .hero p { margin: 8px 0 13px; color: #dee3ff; font-size: 13px; }
-    .switch { display: inline-flex; align-items: center; justify-content: flex-start; gap: 10px; min-width: 137px; min-height: 39px; padding: 5px 11px; border: 1px solid transparent; border-radius: 9px; background: #f3f4ff; color: #252c65; font-size: 12px; font-weight: 680; transition: background .18s, transform .18s, border-color .18s; }
-    .switch:hover:not([aria-disabled="true"]) { background: white; border-color: #a8aef1; transform: translateY(-1px); }
-    .switch:active:not([aria-disabled="true"]) { transform: translateY(0); }
-    .switch:focus-visible { outline-color: #c6cdff; }
-    .switch-track { position: relative; flex: none; width: 33px; height: 18px; border-radius: 100px; background: #d7daed; transition: background .18s; }
-    .switch-track::after { content: ''; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: white; box-shadow: 0 1px 2px #20295735; transition: transform .18s; }
-    .switch[aria-checked="true"] .switch-track { background: var(--blue); }
-    .switch[aria-checked="true"] .switch-track::after { transform: translateX(15px); }
-    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 228px; gap: 23px; margin-top: 23px; }
-    .activity { min-width: 0; display: flex; flex-direction: column; }
-    .activity-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 32px; margin: 0 0 9px; }
-    h2 { font-size: 16px; font-weight: 720; letter-spacing: -.015em; white-space: nowrap; }
-    .filters { display: inline-flex; align-items: center; gap: 2px; border: 1px solid #e0e2eb; background: #ebedf3; border-radius: 8px; padding: 2px; }
-    .filter { border: 1px solid transparent; border-radius: 6px; padding: 3px 8px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; transition: color .15s, background .15s; }
+    button { padding: 0; border: 0; background: none; }
+    button:disabled, button[aria-disabled="true"] { opacity: .55; cursor: default; }
+    button:focus-visible, [tabindex]:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    .shell {
+      display: grid;
+      grid-template-columns: clamp(208px, 24vw, 296px) minmax(0, 1fr);
+      height: 100vh;
+    }
+
+    /* Launchers share the same fixed rail at every desktop window size. */
+    .rail {
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+      padding: clamp(26px, 5vh, 46px) clamp(20px, 2.5vw, 36px) 0;
+      background: #0e1537;
+      color: #fff;
+    }
+    .art {
+      position: absolute;
+      z-index: -1;
+      inset: auto 0 0;
+      width: 100%;
+      height: min(54%, 100% - 256px, 34vw, 440px);
+      object-fit: cover;
+      object-position: 77% 50%;
+      mask-image: linear-gradient(transparent, #000 31%);
+      pointer-events: none;
+      opacity: .76;
+      transition: opacity .4s;
+    }
+    .rail[data-active="true"] .art { opacity: 1; }
+    .brand { display: flex; gap: 9px; align-items: baseline; white-space: nowrap; font-size: 17px; font-weight: 650; }
+    .brand b { font-size: 27px; line-height: 1.1; letter-spacing: -.045em; font-weight: 720; color: #c5d4ff; }
+    .launchers { margin-top: clamp(32px, 7vh, 67px); }
+    .launchers h2 { margin-bottom: 12px; color: #a3b0d1; font-size: 12px; font-weight: 500; letter-spacing: .08em; }
+    .client {
+      width: calc(100% + 20px);
+      margin-inline: -10px;
+      display: flex;
+      gap: 13px;
+      align-items: center;
+      min-height: clamp(46px, 8.7vh, 60px);
+      padding: 8px 12px 8px 10px;
+      border-radius: 9px;
+      font-weight: 550;
+      white-space: nowrap;
+      transition: background .15s;
+    }
+    .client:focus-visible { outline-color: #bccaff; }
+    .client:hover:not(:disabled) { background: #ffffff12; }
+    .app-icon {
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      font-weight: 600;
+      font-size: 13px;
+      background: #ffffff1c;
+      border-radius: 8px;
+    }
+    .app-icon:has(img) { background: none; }
+    .app-icon img { display: block; width: 100%; height: 100%; }
+    .open-mark {
+      margin-left: auto;
+      color: #a1aecf;
+      font: 16px/1 'Segoe UI Symbol', sans-serif;
+      transition: transform .15s, color .15s;
+    }
+    .client:hover:not(:disabled) .open-mark { color: white; transform: translate(2px, -2px); }
+
+    .workspace {
+      --gutter: clamp(24px, 3.6vw, 54px);
+      min-width: 0;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      padding: clamp(24px, 4.7vh, 42px) var(--gutter) 20px;
+      gap: clamp(24px, 4.8vh, 42px);
+    }
+    .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
+    h1 { font-size: 22px; font-weight: 680; letter-spacing: -.025em; }
+    h2 { font-size: 18px; font-weight: 650; }
+    .rules-button { display: inline-flex; gap: 6px; align-items: center; min-height: 30px; color: var(--muted); font-size: 13px; }
+    .rules-button:hover { color: var(--blue); }
+    .info-mark { display: grid; place-items: center; width: 15px; height: 15px; border: 1.4px solid currentColor; border-radius: 50%; font: 650 11px/1 'Segoe UI', sans-serif; }
+    .controls { border-radius: 14px; background: var(--panel); padding-inline: 21px; }
+    .control {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: clamp(78px, 12.7vh, 99px);
+      padding-block: 13px;
+    }
+    .control + .control { border-top: 1px solid #e0e5ef; }
+    .control h3 { font-size: 15px; font-weight: 620; }
+    .control p { margin-top: 4px; color: var(--muted); font-size: 12.5px; }
+    .switch { display: flex; align-items: center; gap: 11px; min-height: 35px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+    .track { width: 40px; height: 23px; padding: 3px; border-radius: 99px; background: #b6bfd0; transition: background .18s; }
+    .track::before { content: ''; display: block; width: 17px; height: 17px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #16204436; transition: transform .18s ease-out; }
+    .switch[aria-checked="true"] { color: var(--blue); }
+    .switch[aria-checked="true"] .track { background: var(--blue); }
+    .switch[aria-checked="true"] .track::before { transform: translateX(17px); }
+    .switch:hover:not([aria-disabled="true"]) .track { box-shadow: 0 0 0 4px #516dd615; }
+    .notice {
+      margin-top: 10px; color: #8d4d19; background: #fff6e9; border-radius: 7px;
+      font-size: 12px; padding: 7px 11px; overflow-wrap: anywhere; max-height: 70px; overflow-y: auto;
+    }
+
+    .activity { display: flex; flex-direction: column; min-height: 0; }
+    .activity .section-head { margin-bottom: 13px; }
+    .filters { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: #f1f3f8; }
+    .filter { border-radius: 6px; padding: 4px 12px; color: var(--muted); font-size: 12px; white-space: nowrap; transition: color .15s, background .15s; }
     .filter:hover { color: var(--blue); }
-    .filter[aria-pressed="true"] { border-color: #e0e3ee; background: #fff; color: #293251; }
-    .log-scroll { min-height: 179px; max-height: clamp(179px, calc(100vh - 385px), 460px); overflow: auto; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); scrollbar-width: thin; }
-    table { width: 100%; table-layout: fixed; border-spacing: 0; text-align: left; font-size: 12px; }
-    th { position: sticky; z-index: 1; top: 0; color: var(--muted); background: #f8f9fc; font-weight: 620; }
-    th, td { padding: 7px 10px; border-bottom: 1px solid #edeef4; vertical-align: top; }
-    tr:last-child td { border-bottom: 0; }
-    td { color: #242c47; }
-    .col-time { width: 74px; }
-    .col-type { width: 86px; }
-    .log-time { padding-top: 9px; color: var(--muted); font: 11px/1.45 var(--mono); white-space: nowrap; }
-    .kind-tag { display: inline-block; padding: 1px 6px; border-radius: 5px; color: #535e7a; background: #eef0f6; font-size: 10px; font-weight: 640; white-space: nowrap; }
-    .kind-tag[data-kind="blocked"] { color: var(--alert-ink); background: var(--alert-surface); }
-    .kind-tag[data-kind="ipv6"], .kind-tag[data-kind="fallback"] { color: #3b47ad; background: #edf0ff; }
+    .filter[aria-pressed="true"] { color: #2d46b6; background: white; font-weight: 600; box-shadow: 0 1px 3px #1a2b591a; }
+    .log-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #cbd3e1 transparent; }
+    table { width: 100%; table-layout: fixed; border-spacing: 0; text-align: left; font-size: 13px; }
+    th, td { padding: 10px 13px; text-align: left; }
+    th {
+      position: sticky; z-index: 1; top: 0; padding-block: 8px; background: var(--panel);
+      color: var(--muted); font-size: 12px; font-weight: 500;
+    }
+    th:first-child { border-radius: 7px 0 0 7px; }
+    th:last-child { border-radius: 0 7px 7px 0; }
+    td { vertical-align: baseline; color: #26344d; border-bottom: 1px solid var(--line); }
+    tbody tr:hover { background: #fafbfe; }
+    .col-time { width: 108px; }
+    .col-type { width: 108px; }
+    .log-time { color: #65728a; font: 12px/1.5 var(--mono); white-space: nowrap; }
+    .kind-tag { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; color: #69778e; font-size: 12px; }
+    .kind-tag::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .kind-tag[data-kind="blocked"] { color: #b2571c; }
+    .kind-tag[data-kind="ipv6"] { color: #117a62; }
+    .kind-tag[data-kind="fallback"] { color: #5263bf; }
     .log-info { overflow-wrap: anywhere; }
-    .log-target { margin-top: 2px; color: var(--muted); font: 10.5px/1.4 var(--mono); }
-    .empty { padding: 20px 12px; color: var(--muted); font-size: 12px; }
-    .policies { min-width: 0; }
-    .policies h2 { display: flex; align-items: center; min-height: 32px; margin-bottom: 9px; }
-    .policy-box { border-top: 1px solid #d8dce9; }
-    .policy { padding: 9px 0; border-bottom: 1px solid var(--line); }
-    .policy h3 { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; font-weight: 680; }
-    .policy p { margin-top: 3px; color: var(--muted); font-size: 11px; }
-    .protocol { color: #3b49ae; padding: 1px 5px; background: var(--blue-soft); border: 1px solid #e1e5ff; border-radius: 4px; font: 10px/1.45 var(--mono); white-space: nowrap; }
-    .wechat-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; }
-    .wechat-actions .switch { min-width: auto; min-height: 31px; gap: 6px; padding-inline: 6px; }
-    .wechat-actions .switch:focus-visible { outline-color: var(--blue); }
-    .budget { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding-top: 9px; color: var(--muted); font-size: 11px; }
-    .budget strong { color: #252e59; font: 640 14px/1.4 var(--mono); white-space: nowrap; }
-    .notice { display: flex; align-items: flex-start; gap: 7px; margin-bottom: 7px; padding: 7px 9px; border: 1px solid #f0dfc9; border-radius: 7px; background: var(--alert-surface); color: var(--alert-ink); font-size: 11px; animation: enter .18s ease-out both; overflow-wrap: anywhere; }
-    .notice::before { content: '!'; flex: none; display: grid; width: 14px; height: 14px; place-items: center; border-radius: 50%; border: 1px solid currentColor; font: 10px/1 var(--mono); }
-    @keyframes enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
-    @media (max-width: 810px) {
-      .frame { padding-inline: 22px; }
-      .workspace { grid-template-columns: minmax(0,1fr) 185px; gap: 16px; }
-      .col-time { width: 63px; }
-      .col-type { width: 75px; }
+    .log-target { display: inline-block; margin-left: 12px; max-width: 100%; color: var(--muted); font: 12px/1.5 var(--mono); }
+    .empty { padding: 32px 8px; color: var(--muted); text-align: center; font-size: 13px; }
+
+    dialog { width: min(420px, 88vw); max-height: 88vh; padding: 23px 26px 27px; border: 0; border-radius: 16px; color: var(--ink); box-shadow: 0 15px 65px #080e302b; }
+    dialog::backdrop { background: #0d163562; }
+    dialog[open] { animation: enter .16s ease-out; }
+    @keyframes enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+    .close { width: 30px; height: 30px; border-radius: 7px; color: var(--muted); font: 21px/1 'Segoe UI', sans-serif; }
+    .close:hover { background: var(--panel); color: var(--ink); }
+    dt { margin: 16px 0 4px; font-weight: 620; }
+    dd { color: var(--muted); font-size: 13px; line-height: 1.7; }
+    @media (max-width: 850px) {
+      .shell { grid-template-columns: 185px minmax(0, 1fr); }
+      .workspace { --gutter: 21px; }
+      .rail { padding-inline: 19px; }
+      .brand { font-size: 15px; gap: 7px; }
+      .brand b { font-size: 24px; }
+      .controls { padding-inline: 15px; }
+      .control p { font-size: 12px; }
+      .switch { gap: 8px; font-size: 12px; }
+      .filter { padding-inline: 9px; }
+      .col-time { width: 81px; }
+      .col-type { width: 85px; }
       th, td { padding-inline: 7px; }
+      .log-target { display: block; margin: 3px 0 0; }
+    }
+    @media (max-height: 570px) {
+      .workspace { padding-block: 16px 12px; gap: 17px; }
+      .section-head, .activity .section-head { margin-bottom: 9px; }
+      .control { min-height: 66px; padding-block: 8px; }
+      .notice { margin-top: 6px; max-height: 48px; }
+      td { padding-block: 7px; }
+      .launchers { margin-top: 25px; }
+      .launchers h2 { margin-bottom: 6px; }
     }
     @media (max-width: 640px) {
-      .frame { padding-inline: 15px; }
-      .toolbar-inner { min-height: 58px; }
-      .hero { min-height: 195px; }
-      .hero-content { width: 75%; padding-left: 20px; }
-      .hero-art { width: 78%; }
-      .workspace { display: flex; flex-direction: column; }
-      .policies { order: -1; }
+      .shell { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+      .rail { padding: 10px 14px; }
+      .launchers { display: flex; align-items: center; justify-content: space-between; margin: 0; }
+      .brand, .launchers h2, .art { display: none; }
+      .client { width: auto; min-height: 36px; margin: 0; padding: 5px; gap: 7px; font-size: 13px; }
+      .app-icon { height: 22px; width: 22px; }
+      .workspace { --gutter: 15px; }
+    }
+    @media (max-width: 465px) {
+      .open-mark, .switch .switch-text { display: none; }
+      .filter { padding-inline: 5px; }
+      h2 { font-size: 16px; }
+      .section-head { gap: 6px; }
+    }
+    @media (max-height: 390px), (max-width: 640px) and (max-height: 490px) {
+      .shell { min-height: 490px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -119,85 +220,118 @@
   </style>
 </head>
 <body>
-  <div class="shell" data-mode="off">
-    <header class="toolbar">
-      <div class="frame toolbar-inner">
-        <div class="brand"><span class="brand-mark" aria-hidden="true">6</span><span>IPv6 媒体助手</span></div>
-        <div class="apps" role="group" aria-label="打开客户端">
-          <button class="client" data-client="0">打开抖音<span class="open-mark" aria-hidden="true">↗</span></button>
-          <button class="client" data-client="1">打开网易云音乐<span class="open-mark" aria-hidden="true">↗</span></button>
-        </div>
-      </div>
-    </header>
-    <main class="frame">
-      <section class="hero" aria-labelledby="protection">
-        <img class="hero-art" src="data:image/webp;base64,__OPTICAL_ART__" alt="" draggable="false">
-        <div class="hero-content">
-          <div class="state" role="status"><i class="state-dot" aria-hidden="true"></i><span id="state">保护已关闭</span></div>
+  <div class="shell">
+    <aside class="rail">
+      <img class="art" src="data:image/webp;base64,__OPTICAL_ART__" alt="" draggable="false">
+      <div class="brand"><b>IPv6</b>媒体助手</div>
+      <section class="launchers" aria-labelledby="quick-launch">
+        <h2 id="quick-launch">快捷启动</h2>
+        <button class="client" data-client="0" aria-label="打开抖音">
+          <span class="app-icon" data-icon="__DOUYIN_ICON__" aria-hidden="true">抖</span>
+          抖音<span class="open-mark" aria-hidden="true">↗</span>
+        </button>
+        <button class="client" data-client="1" aria-label="打开网易云音乐">
+          <span class="app-icon" data-icon="__MUSIC_ICON__" aria-hidden="true">云</span>
+          网易云音乐<span class="open-mark" aria-hidden="true">↗</span>
+        </button>
+        <button class="client" id="wechat-open" aria-label="打开微信">
+          <span class="app-icon" data-icon="__WECHAT_ICON__" aria-hidden="true">微</span>
+          微信<span class="open-mark" aria-hidden="true">↗</span>
+        </button>
+      </section>
+    </aside>
+
+    <main class="workspace">
+      <section aria-labelledby="protection">
+        <div class="section-head">
           <h1 id="protection">流量保护</h1>
-          <p id="hint">当前使用 Windows 的联网设置</p>
-          <button class="switch" id="toggle" type="button" role="switch" aria-label="流量保护" aria-checked="false" aria-disabled="false"><span class="switch-track" aria-hidden="true"></span><span id="toggle-text">开启保护</span></button>
+          <button class="rules-button" id="show-rules" aria-haspopup="dialog"><span class="info-mark" aria-hidden="true">i</span>分流规则</button>
+        </div>
+        <div class="controls">
+          <div class="control">
+            <div>
+              <h3>抖音与网易云音乐</h3>
+              <p id="media-hint">开启后优先使用 IPv6，缺少 IPv6 地址时用 IPv4</p>
+            </div>
+            <button class="switch" id="toggle" role="switch" aria-label="抖音与网易云音乐保护" aria-checked="false" aria-describedby="media-hint">
+              <span class="switch-text" role="status">已关闭</span><span class="track" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div class="control">
+            <div>
+              <h3>微信</h3>
+              <p id="wechat-hint">开启后优先使用 IPv6，缺少 IPv6 地址时用 IPv4</p>
+            </div>
+            <button class="switch" id="wechat-toggle" role="switch" aria-label="微信联网保护" aria-checked="false" aria-describedby="wechat-hint">
+              <span class="switch-text" role="status">已关闭</span><span class="track" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+        <p class="notice" id="notice" role="status" hidden></p>
+      </section>
+
+      <section class="activity" aria-labelledby="activity">
+        <div class="section-head">
+          <h2 id="activity">连接记录</h2>
+          <div class="filters" role="group" aria-label="筛选连接记录">
+            <button class="filter" data-filter="all" aria-pressed="true">全部</button>
+            <button class="filter" data-filter="ipv6" aria-pressed="false">IPv6</button>
+            <button class="filter" data-filter="blocked" aria-pressed="false">拦截</button>
+            <button class="filter" data-filter="fallback" aria-pressed="false">IPv4 回退</button>
+          </div>
+        </div>
+        <div class="log-scroll" tabindex="0" aria-label="最近连接">
+          <table>
+            <colgroup><col class="col-time"><col class="col-type"><col></colgroup>
+            <thead><tr><th scope="col">时间</th><th scope="col">结果</th><th scope="col">连接详情</th></tr></thead>
+            <tbody id="records"></tbody>
+          </table>
+          <p class="empty" id="empty" hidden>当前筛选下没有记录</p>
         </div>
       </section>
-      <div class="workspace">
-        <section class="activity" aria-labelledby="activity">
-          <div class="activity-head">
-            <h2 id="activity">连接记录</h2>
-            <div class="filters" role="group" aria-label="筛选连接记录">
-              <button class="filter" data-filter="all" aria-pressed="true">全部</button>
-              <button class="filter" data-filter="blocked" aria-pressed="false">拦截</button>
-              <button class="filter" data-filter="fallback" aria-pressed="false">图片回退</button>
-            </div>
-          </div>
-          <div class="log-scroll" tabindex="0" aria-label="最近连接">
-            <table><colgroup><col class="col-time"><col class="col-type"><col></colgroup>
-              <thead><tr><th scope="col">时间</th><th scope="col">结果</th><th scope="col">连接详情</th></tr></thead><tbody id="records"></tbody>
-            </table>
-            <p class="empty" id="empty" hidden>当前筛选下没有记录</p>
-          </div>
-        </section>
-        <aside class="policies" aria-labelledby="policies">
-          <h2 id="policies">分流规则</h2>
-          <p class="notice" id="notice" role="status" hidden></p>
-          <div class="policy-box">
-            <div class="policy"><h3>视频与音乐 <span class="protocol">IPv6</span></h3><p>视频播放、音乐下载只走 IPv6</p></div>
-            <div class="policy"><h3>头像与封面 <span class="protocol">IPv6 / IPv4</span></h3><p>查不到 IPv6 时限量使用 IPv4</p></div>
-            <div class="budget"><span id="budget-period">图片额度</span><strong id="budget"></strong></div>
-            <div class="policy">
-              <h3>微信附件 <span class="protocol">IPv6</span></h3>
-              <p id="wechat-hint" role="status">保护适用于整个微信。请先从托盘退出微信。</p>
-              <div class="wechat-actions">
-                <button class="switch" id="wechat-toggle" type="button" role="switch" aria-label="微信 IPv6 保护" aria-checked="false" aria-disabled="false"><span class="switch-track" aria-hidden="true"></span><span id="wechat-toggle-text">开启保护</span></button>
-                <button class="client" id="wechat-open" type="button" hidden>打开微信<span class="open-mark" aria-hidden="true">↗</span></button>
-              </div>
-            </div>
-          </div>
-        </aside>
-      </div>
     </main>
   </div>
+
+  <dialog id="rules" aria-labelledby="rules-title">
+    <div class="section-head">
+      <h2 id="rules-title">分流规则</h2>
+      <button class="close" id="close-rules" aria-label="关闭分流规则">×</button>
+    </div>
+    <dl>
+      <dt>地址选择</dt>
+      <dd>助手转发的请求优先使用 IPv6，仅在目标没有 IPv6 地址时使用 IPv4。IPv6 查询异常或连接失败会报错。IPv4 回退没有内容类型或流量限制。</dd>
+      <dt>客户端直连</dt>
+      <dd>通过快捷启动打开应用可使用本地代理。检测到应用的 IPv4 直连被拦截时会恢复直连，转发请求仍按同一规则选择地址。直连和其他本机代理的地址由各自决定。</dd>
+    </dl>
+  </dialog>
   <script>
-    const labels = {
-      off: ['保护已关闭', '当前使用 Windows 的联网设置', '开启保护'],
-      starting: ['正在开启', '如有 Windows 权限提示，请选择「是」', '正在开启'],
-      on: ['保护已开启', 'IPv6 优先，图片按需限量回退', '关闭保护'],
-      stopping: ['正在关闭', '正在撤销临时联网规则', '正在关闭']
-    };
-    const wechatLabels = {
-      off: ['保护适用于整个微信。请先从托盘退出微信。', '开启保护'],
-      starting: ['如有 Windows 权限提示，请选择「是」', '正在开启'],
-      on: ['微信仅可连接 IPv6，发送时请保持保护开启。', '关闭保护'],
-      stopping: ['正在恢复微信的联网设置', '正在关闭']
-    };
-    const types = {info: '状态', ipv6: 'IPv6', fallback: '图片回退', blocked: '已拦截'};
     const get = id => document.getElementById(id);
     const send = action => window.chrome?.webview?.postMessage(action);
     const toggle = get('toggle');
     const wechatToggle = get('wechat-toggle');
     const clients = [...document.querySelectorAll('[data-client]')];
     const filters = [...document.querySelectorAll('[data-filter]')];
+    const types = {info: '状态', ipv6: 'IPv6', fallback: 'IPv4 回退', blocked: '已拦截'};
+    const states = {off: '已关闭', starting: '开启中', on: '已开启', stopping: '关闭中', restored: '代理中'};
+    const hints = {
+      off: '开启后优先使用 IPv6，缺少 IPv6 地址时用 IPv4',
+      starting: '请在 Windows 权限窗口选择「是」',
+      on: '代理优先使用 IPv6，缺少 IPv6 地址时用 IPv4',
+      stopping: '正在恢复系统联网',
+      restored: '代理仍优先使用 IPv6，直连由客户端处理'
+    };
     let selected = 'all';
     let events = [];
+
+    for (const icon of document.querySelectorAll('[data-icon]')) {
+      if (!icon.dataset.icon.startsWith('data:image/')) continue;
+      const image = new Image();
+      image.alt = '';
+      image.draggable = false;
+      image.onload = () => icon.replaceChildren(image);
+      image.src = icon.dataset.icon;
+      icon.removeAttribute('data-icon');
+    }
 
     function renderEntries() {
       const shown = selected === 'all' ? events : events.filter(item => item.kind === selected);
@@ -216,7 +350,7 @@
         info.className = 'log-info';
         info.textContent = item.detail;
         if (item.target) {
-          const target = document.createElement('div');
+          const target = document.createElement('span');
           target.className = 'log-target';
           target.textContent = item.target;
           info.append(target);
@@ -227,27 +361,28 @@
       get('empty').hidden = shown.length > 0;
     }
 
+    function showState(button, hint, phase) {
+      button.setAttribute('aria-checked', ['on', 'stopping', 'restored'].includes(phase));
+      button.querySelector('.switch-text').textContent = states[phase];
+      hint.textContent = hints[phase];
+    }
+
+    function setBusy(busy) {
+      toggle.setAttribute('aria-disabled', busy);
+      wechatToggle.setAttribute('aria-disabled', busy);
+    }
+
     window.renderDashboard = snapshot => {
-      document.querySelector('.shell').dataset.mode = snapshot.mode;
-      const [state, hint, action] = labels[snapshot.mode];
-      get('state').textContent = state;
-      get('hint').textContent = hint;
-      get('toggle-text').textContent = action;
-      const busy = snapshot.mode === 'starting' || snapshot.mode === 'stopping';
+      const mediaBusy = snapshot.mode === 'starting' || snapshot.mode === 'stopping';
       const wechatBusy = snapshot.wechat === 'starting' || snapshot.wechat === 'stopping';
-      toggle.setAttribute('aria-disabled', busy || wechatBusy);
-      toggle.setAttribute('aria-checked', ['on', 'stopping'].includes(snapshot.mode));
-      clients.forEach(button => { button.disabled = busy; });
-      const [wechatHint, wechatAction] = wechatLabels[snapshot.wechat];
-      get('wechat-hint').textContent = wechatHint;
-      get('wechat-toggle-text').textContent = wechatAction;
-      wechatToggle.setAttribute('aria-disabled', busy || wechatBusy);
-      wechatToggle.setAttribute('aria-checked', ['on', 'stopping'].includes(snapshot.wechat));
-      get('wechat-open').hidden = snapshot.wechat !== 'on';
+      showState(toggle, get('media-hint'), snapshot.mode);
+      showState(wechatToggle, get('wechat-hint'), snapshot.wechat);
+      setBusy(mediaBusy || wechatBusy);
+      document.querySelector('.rail').dataset.active = [snapshot.mode, snapshot.wechat].some(phase => phase === 'on' || phase === 'restored');
+      clients.forEach(button => { button.disabled = mediaBusy; });
+      get('wechat-open').disabled = wechatBusy;
       get('notice').textContent = snapshot.notice;
       get('notice').hidden = !snapshot.notice;
-      get('budget').textContent = `${snapshot.imageLimit} MiB`;
-      get('budget-period').textContent = `图片额度 / ${snapshot.period} 分钟`;
       events = snapshot.events || [];
       renderEntries();
     };
@@ -255,19 +390,21 @@
     function bindToggle(button, action) {
       button.addEventListener('click', () => {
         if (button.getAttribute('aria-disabled') === 'true') return;
-        toggle.setAttribute('aria-disabled', 'true');
-        wechatToggle.setAttribute('aria-disabled', 'true');
+        setBusy(true);
         send(action);
       });
     }
     bindToggle(toggle, 'toggle');
     bindToggle(wechatToggle, 'wechat.toggle');
+    get('show-rules').addEventListener('click', () => get('rules').showModal());
+    get('close-rules').addEventListener('click', () => get('rules').close());
     get('wechat-open').addEventListener('click', () => send('wechat.open'));
     clients.forEach(button => button.addEventListener('click', () => send(`client.${button.dataset.client}`)));
     filters.forEach(button => button.addEventListener('click', () => {
       selected = button.dataset.filter;
       filters.forEach(item => item.setAttribute('aria-pressed', item === button));
       renderEntries();
+      document.querySelector('.log-scroll').scrollTop = 0;
     }));
     send('ready');
   </script>

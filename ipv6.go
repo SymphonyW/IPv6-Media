@@ -19,10 +19,7 @@ const (
 	ipv6RecentLimit  = 512
 )
 
-var (
-	publicIPv6 = netip.MustParsePrefix("2000::/3")
-	errNoIPv6  = errors.New("没有可用的 IPv6 地址")
-)
+var errNoIPv6 = errors.New("没有 IPv6 地址")
 
 type ipv6Selector struct {
 	mu     sync.Mutex
@@ -66,6 +63,9 @@ func (s *ipv6Selector) dial(ctx context.Context, address string, lookup func(con
 	key := net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), strconv.Itoa(int(portNumber)))
 	candidates := s.candidates(key, ips, time.Now())
 	if len(candidates) == 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return nil, errNoIPv6
 	}
 	conn, ip, err := connectIPv6Candidates(ctx, candidates, port, dial)
@@ -83,7 +83,7 @@ func (s *ipv6Selector) dial(ctx context.Context, address string, lookup func(con
 func (s *ipv6Selector) candidates(key string, ips []netip.Addr, now time.Time) []netip.Addr {
 	candidates := make([]netip.Addr, 0, len(ips))
 	for _, ip := range ips {
-		if publicIPv6.Contains(ip) && ip.Zone() == "" && !slices.Contains(candidates, ip) {
+		if ip.Is6() && !ip.Is4In6() && !slices.Contains(candidates, ip) {
 			candidates = append(candidates, ip)
 		}
 	}

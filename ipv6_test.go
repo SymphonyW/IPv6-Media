@@ -24,13 +24,15 @@ func TestIPv6CandidatesPreferRecentAddressFromCurrentDNS(t *testing.T) {
 		netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("::ffff:192.0.2.1"),
 		netip.MustParseAddr("fe80::1"), netip.MustParseAddr("2001:db8::4%1"), first, second, first, third,
 	}
-	if got := selector.candidates(key, answers, now); !slices.Equal(got, []netip.Addr{second, first, third}) {
+	linkLocal := netip.MustParseAddr("fe80::1")
+	scoped := netip.MustParseAddr("2001:db8::4%1")
+	if got := selector.candidates(key, answers, now); !slices.Equal(got, []netip.Addr{second, linkLocal, scoped, first, third}) {
 		t.Fatalf("recent candidate order = %v", got)
 	}
 	if got := selector.candidates(key, []netip.Addr{first, third}, now); !slices.Equal(got, []netip.Addr{first, third}) {
 		t.Fatalf("candidate missing from current DNS was reused: %v", got)
 	}
-	if got := selector.candidates(key, answers, now.Add(ipv6RecentTTL)); !slices.Equal(got, []netip.Addr{first, second, third}) {
+	if got := selector.candidates(key, answers, now.Add(ipv6RecentTTL)); !slices.Equal(got, []netip.Addr{linkLocal, scoped, first, second, third}) {
 		t.Fatalf("expired candidate was preferred: %v", got)
 	}
 }
