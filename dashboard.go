@@ -24,7 +24,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const dashboardTitle = "六路"
+const dashboardTitle = "Hexis"
 
 //go:embed ui/index.html
 var dashboardPage string
@@ -111,7 +111,7 @@ type dashboard struct {
 }
 
 func openDashboard(previousPort int) {
-	mutex, err := windows.CreateMutex(nil, false, windows.StringToUTF16Ptr(`Local\Liulu-IPv6-Media-716B`))
+	mutex, err := windows.CreateMutex(nil, false, windows.StringToUTF16Ptr(`Local\Hexis-IPv6-Media-716B`))
 	if mutex != 0 {
 		defer windows.CloseHandle(mutex)
 	}
@@ -210,7 +210,7 @@ func (ui *dashboard) create(title string) error {
 		return err
 	}
 	view := edge.NewChromium()
-	view.DataPath = filepath.Join(cache, "Liulu", "WebView2")
+	view.DataPath = filepath.Join(cache, "Hexis", "WebView2")
 	view.SetGlobalPermission(edge.CoreWebView2PermissionStateDeny)
 	view.MessageCallback = ui.handleMessage
 	if !view.Embed(uintptr(viewport.Handle())) {
@@ -238,7 +238,7 @@ func (ui *dashboard) create(title string) error {
 			return
 		}
 		if ui.hasLaunchedClients() {
-			result := walk.MsgBox(ui.window, "退出六路", "退出会断开通过六路启动的客户端。要退出吗？", walk.MsgBoxYesNo|walk.MsgBoxDefButton2|walk.MsgBoxIconQuestion)
+			result := walk.MsgBox(ui.window, "退出 Hexis", "退出会断开通过 Hexis 启动的客户端。要退出吗？", walk.MsgBoxYesNo|walk.MsgBoxDefButton2|walk.MsgBoxIconQuestion)
 			*cancel = result != win.IDYES
 		}
 	})

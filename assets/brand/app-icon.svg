@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title desc">
-  <title id="title">六路</title>
+  <title id="title">Hexis</title>
   <desc id="desc">深靛蓝圆角方形中，一条冰白色路径弯成数字 6，从右上方的蓝色节点出发。</desc>
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">

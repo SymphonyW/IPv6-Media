@@ -1,6 +1,6 @@
 package main
 
-//go:generate go run github.com/akavel/rsrc@v0.10.2 -manifest liulu.manifest -ico liulu.ico -o rsrc_windows_amd64.syso
+//go:generate go run github.com/akavel/rsrc@v0.10.2 -manifest hexis.manifest -ico hexis.ico -o rsrc_windows_amd64.syso
 
 import (
 	"bufio"
@@ -112,7 +112,7 @@ func run(checkOnly, launchAll bool) error {
 		}
 		return nil
 	}
-	fmt.Println("退出六路会撤销临时规则。请先退出通过六路启动的客户端。")
+	fmt.Println("退出 Hexis 会撤销临时规则。请先退出通过 Hexis 启动的客户端。")
 	targets := apps
 	if _, err := os.Stat(wechatApp.path); err == nil {
 		targets = append([]application{wechatApp}, apps...)
