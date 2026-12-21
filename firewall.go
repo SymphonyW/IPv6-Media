@@ -102,10 +102,10 @@ func blockedIPv4Connection(events []*wf.DropEvent, appNames map[string]string, s
 }
 
 func installFilters(profile firewallProfile, wechatPlugins string) (*wf.Session, map[string]string, error) {
-	name := "Media IPv6 compatibility"
+	name := "Liulu IPv6 compatibility"
 	sublayerID := "{56f0289d-ca10-4a39-ad86-aa9b7cea8d63}"
 	if profile == wechatFirewall {
-		name = "WeChat IPv6 compatibility"
+		name = "Liulu WeChat IPv6 compatibility"
 		sublayerID = "{ec58d9a4-4b19-4ae8-b0fd-e13a985882aa}"
 	}
 	id, err := windows.GUIDFromString(sublayerID)
@@ -119,7 +119,7 @@ func installFilters(profile firewallProfile, wechatPlugins string) (*wf.Session,
 	sublayer := wf.SublayerID(id)
 	if err := session.AddSublayer(&wf.Sublayer{ID: sublayer, Name: name, Weight: 0xffff}); err != nil {
 		session.Close()
-		return nil, nil, fmt.Errorf("创建临时过滤器失败，请检查是否已打开另一份工具：%w", err)
+		return nil, nil, fmt.Errorf("创建临时过滤器失败，请检查是否已打开另一份六路：%w", err)
 	}
 	appNames, err := addFilters(session, sublayer, name, profile, wechatPlugins)
 	if err != nil {

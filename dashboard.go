@@ -24,7 +24,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const dashboardTitle = "IPv6 媒体助手"
+const dashboardTitle = "六路"
 
 //go:embed ui/index.html
 var dashboardPage string
@@ -32,8 +32,12 @@ var dashboardPage string
 //go:embed ui/optical-loop.webp
 var dashboardArtwork []byte
 
+//go:embed assets/brand/app-icon.svg
+var dashboardBrandMark []byte
+
 func dashboardHTML() string {
 	return strings.NewReplacer(
+		"__BRAND_MARK__", base64.StdEncoding.EncodeToString(dashboardBrandMark),
 		"__OPTICAL_ART__", base64.StdEncoding.EncodeToString(dashboardArtwork),
 		"__DOUYIN_ICON__", launcherIcon(apps[0].path),
 		"__MUSIC_ICON__", launcherIcon(apps[1].path),
@@ -107,7 +111,7 @@ type dashboard struct {
 }
 
 func openDashboard(previousPort int) {
-	mutex, err := windows.CreateMutex(nil, false, windows.StringToUTF16Ptr(`Local\IPv6-Media-Assistant-716B`))
+	mutex, err := windows.CreateMutex(nil, false, windows.StringToUTF16Ptr(`Local\Liulu-IPv6-Media-716B`))
 	if mutex != 0 {
 		defer windows.CloseHandle(mutex)
 	}
@@ -206,7 +210,7 @@ func (ui *dashboard) create(title string) error {
 		return err
 	}
 	view := edge.NewChromium()
-	view.DataPath = filepath.Join(cache, "IPv6-Media", "WebView2")
+	view.DataPath = filepath.Join(cache, "Liulu", "WebView2")
 	view.SetGlobalPermission(edge.CoreWebView2PermissionStateDeny)
 	view.MessageCallback = ui.handleMessage
 	if !view.Embed(uintptr(viewport.Handle())) {
@@ -234,7 +238,7 @@ func (ui *dashboard) create(title string) error {
 			return
 		}
 		if ui.hasLaunchedClients() {
-			result := walk.MsgBox(ui.window, "退出 IPv6 媒体助手", "退出会断开通过助手启动的客户端。要退出吗？", walk.MsgBoxYesNo|walk.MsgBoxDefButton2|walk.MsgBoxIconQuestion)
+			result := walk.MsgBox(ui.window, "退出六路", "退出会断开通过六路启动的客户端。要退出吗？", walk.MsgBoxYesNo|walk.MsgBoxDefButton2|walk.MsgBoxIconQuestion)
 			*cancel = result != win.IDYES
 		}
 	})

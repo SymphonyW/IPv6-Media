@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-  <title>IPv6 媒体助手</title>
+  <title>六路</title>
   <style>
     :root {
       color-scheme: light;
@@ -57,9 +57,12 @@
       transition: opacity .4s;
     }
     .rail[data-active="true"] .art { opacity: 1; }
-    .brand { display: flex; gap: 9px; align-items: baseline; white-space: nowrap; font-size: 17px; font-weight: 650; }
-    .brand b { font-size: 27px; line-height: 1.1; letter-spacing: -.045em; font-weight: 720; color: #c5d4ff; }
-    .launchers { margin-top: clamp(32px, 7vh, 67px); }
+    .brand { display: flex; align-items: center; gap: 11px; white-space: nowrap; }
+    .brand-mark { display: block; flex: none; width: 38px; height: 38px; filter: drop-shadow(0 4px 10px #04081d55); }
+    .brand-copy { display: flex; flex-direction: column; gap: 3px; }
+    .brand-name { color: #fff; font-size: 25px; font-weight: 700; line-height: 1.05; letter-spacing: .08em; }
+    .brand-tagline { color: #a3b0d1; font-size: 11.5px; line-height: 1.3; letter-spacing: .06em; }
+    .launchers { margin-top: clamp(30px, 6.2vh, 56px); }
     .launchers h2 { margin-bottom: 12px; color: #a3b0d1; font-size: 12px; font-weight: 500; letter-spacing: .08em; }
     .client {
       width: calc(100% + 20px);
@@ -176,8 +179,10 @@
       .shell { grid-template-columns: 185px minmax(0, 1fr); }
       .workspace { --gutter: 21px; }
       .rail { padding-inline: 19px; }
-      .brand { font-size: 15px; gap: 7px; }
-      .brand b { font-size: 24px; }
+      .brand { gap: 8px; }
+      .brand-mark { width: 31px; height: 31px; }
+      .brand-name { font-size: 21px; }
+      .brand-tagline { font-size: 10.5px; letter-spacing: .03em; }
       .controls { padding-inline: 15px; }
       .control p { font-size: 12px; }
       .switch { gap: 8px; font-size: 12px; }
@@ -223,7 +228,10 @@
   <div class="shell">
     <aside class="rail">
       <img class="art" src="data:image/webp;base64,__OPTICAL_ART__" alt="" draggable="false">
-      <div class="brand"><b>IPv6</b>媒体助手</div>
+      <div class="brand">
+        <img class="brand-mark" src="data:image/svg+xml;base64,__BRAND_MARK__" alt="" aria-hidden="true" draggable="false">
+        <span class="brand-copy"><span class="brand-name">六路</span><span class="brand-tagline">先走 IPv6 的路</span></span>
+      </div>
       <section class="launchers" aria-labelledby="quick-launch">
         <h2 id="quick-launch">快捷启动</h2>
         <button class="client" data-client="0" aria-label="打开抖音">
@@ -299,7 +307,7 @@
     </div>
     <dl>
       <dt>地址选择</dt>
-      <dd>助手转发的请求优先使用 IPv6，仅在目标没有 IPv6 地址时使用 IPv4。IPv6 查询异常或连接失败会报错。IPv4 回退没有内容类型或流量限制。</dd>
+      <dd>六路转发的请求优先使用 IPv6，仅在目标没有 IPv6 地址时使用 IPv4。IPv6 查询异常或连接失败会报错。IPv4 回退没有内容类型或流量限制。</dd>
       <dt>客户端直连</dt>
       <dd>通过快捷启动打开应用可使用本地代理。检测到应用的 IPv4 直连被拦截时会恢复直连，转发请求仍按同一规则选择地址。直连和其他本机代理的地址由各自决定。</dd>
     </dl>

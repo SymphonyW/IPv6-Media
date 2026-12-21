@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title desc">
+  <title id="title">六路</title>
+  <desc id="desc">深靛蓝圆角方形中，一条冰白色路径弯成数字 6，从右上方的蓝色节点出发。</desc>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1D2E67"/>
+      <stop offset="0.48" stop-color="#111B45"/>
+      <stop offset="1" stop-color="#0A1029"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="0.26" cy="0.18" r="0.8">
+      <stop offset="0" stop-color="#5278F0" stop-opacity="0.25"/>
+      <stop offset="0.72" stop-color="#5278F0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="route" x1="0.15" y1="0.1" x2="0.9" y2="0.92">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.62" stop-color="#F1F5FF"/>
+      <stop offset="1" stop-color="#B8CDFF"/>
+    </linearGradient>
+    <radialGradient id="node" cx="0.32" cy="0.28" r="0.8">
+      <stop offset="0" stop-color="#D6F1FF"/>
+      <stop offset="0.55" stop-color="#8AB9FF"/>
+      <stop offset="1" stop-color="#6D91FF"/>
+    </radialGradient>
+  </defs>
+  <rect x="40" y="40" width="944" height="944" rx="228" fill="url(#tile)"/>
+  <rect x="40" y="40" width="944" height="944" rx="228" fill="url(#aura)"/>
+  <rect x="43" y="43" width="938" height="938" rx="225" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="6"/>
+  <path d="M 682 282
+           C 623 204, 502 172, 404 214
+           C 286 266, 244 420, 263 557
+           C 282 710, 398 836, 530 834
+           C 677 832, 787 735, 777 614
+           C 767 489, 663 408, 531 412
+           C 461 414, 425 444, 404 489"
+        fill="none" stroke="url(#route)" stroke-width="106" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="682" cy="282" r="55" fill="url(#node)"/>
+  <circle cx="682" cy="282" r="55" fill="none" stroke="#EAF6FF" stroke-opacity="0.55" stroke-width="4"/>
+</svg>

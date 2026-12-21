@@ -1,5 +1,7 @@
 # 界面与插画来源
 
+应用名称、图标含义与品牌色见根目录的 [BRAND.md](../BRAND.md)。侧栏与窗口图标使用 [app-icon.svg](../assets/brand/app-icon.svg)，插画继续使用下述光纤主视觉。
+
 - 连接记录参考了 shadcn/ui 的表格与筛选层级。[dashboard-01](https://ui.shadcn.com/view/new-york-v4/dashboard-01)
 - 页面布局参考了 Loomvane 的浅色留白和主视觉层级。[Loomvane](https://www.framer.com/marketplace/templates/loomvane/)
 
