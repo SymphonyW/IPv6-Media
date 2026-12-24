@@ -52,3 +52,18 @@ func TestCompatibilityRestoresAfterIPv4Block(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyWeChatRestoresAfterBlockedIPv4(t *testing.T) {
+	for _, tt := range []struct {
+		profile firewallProfile
+		want    bool
+	}{
+		{profile: wechatFirewall, want: true},
+		{profile: mediaFirewall, want: false},
+		{profile: allFirewall, want: false},
+	} {
+		if got := tt.profile.restoresOnBlockedIPv4(); got != tt.want {
+			t.Errorf("profile %q: restoresOnBlockedIPv4() = %v, want %v", tt.profile, got, tt.want)
+		}
+	}
+}

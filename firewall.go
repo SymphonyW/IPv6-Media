@@ -78,16 +78,35 @@ func firewallWorker(controlAddr, token string, profile firewallProfile, wechatPl
 		case <-ticker.C:
 			events, err := session.DropEvents()
 			if err != nil {
+				if !profile.restoresOnBlockedIPv4() {
+					continue
+				}
 				restoreReason = "无法读取 Windows 拦截记录"
 				return
 			}
-			if event := blockedIPv4Connection(events, appNames, since); event != nil {
+			event := blockedIPv4Connection(events, appNames, since)
+			if event != nil {
+				if !profile.restoresOnBlockedIPv4() {
+					// Keep the IPv4 filters active. 网易云音乐 ignores the local
+					// proxy and opens IPv4 and IPv6 connections directly from
+					// its main process; dropping the filters lets it use IPv4.
+					continue
+				}
 				name := appNames[strings.ToLower(event.AppID)]
 				restoreReason = fmt.Sprintf("%s的 IPv4 直连被拦截（%s）", name, event.RemoteAddr)
 				return
 			}
 		}
 	}
+}
+
+// restoresOnBlockedIPv4 reports whether a blocked direct IPv4 connection should
+// disable the temporary firewall. Only the dedicated WeChat protection restores
+// direct networking. Douyin and NetEase Cloud Music share a profile, and NetEase
+// Cloud Music does not honor the local proxy; restoring the firewall for that
+// profile makes it connect over IPv4 again.
+func (profile firewallProfile) restoresOnBlockedIPv4() bool {
+	return profile == wechatFirewall
 }
 
 func blockedIPv4Connection(events []*wf.DropEvent, appNames map[string]string, since time.Time) *wf.DropEvent {
