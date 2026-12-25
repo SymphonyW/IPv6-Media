@@ -26,11 +26,13 @@ func startProxy() (*net.TCPListener, *http.Server, error) {
 }
 
 type mediaProxy struct {
-	listener *net.TCPListener
-	server   *http.Server
-	protect  *mediaProtection
-	mu       sync.Mutex
-	route    *proxyRoute
+	listener   *net.TCPListener
+	server     *http.Server
+	protect    *mediaProtection
+	mu         sync.Mutex
+	route      *proxyRoute
+	traffic    *trafficMonitor
+	trafficApp int
 }
 
 type proxyRoute struct {
@@ -63,6 +65,9 @@ func (p *mediaProxy) setProtected(protected bool) {
 	route.transport = &http.Transport{IdleConnTimeout: 45 * time.Second, ResponseHeaderTimeout: 20 * time.Second}
 	if protected {
 		route.dial = p.protect.connect
+		if p.traffic != nil {
+			route.dial = p.traffic.wrapDial(p.trafficApp, route.dial)
+		}
 		route.transport.DialContext = route.dial
 	} else {
 		// Resolve through Windows' current proxy configuration. This also
@@ -100,6 +105,17 @@ func (p *mediaProxy) setProtected(protected bool) {
 		p.route.transport.CloseIdleConnections()
 	}
 	p.route = route
+}
+
+// setTrafficMonitor attributes upstream bytes handled by this proxy to one
+// application. Only protected routes are counted, because when protection is
+// off the upstream leg is chosen by the system proxy and does not represent the
+// application's direct address family.
+func (p *mediaProxy) setTrafficMonitor(monitor *trafficMonitor, app int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.traffic = monitor
+	p.trafficApp = app
 }
 
 func (p *mediaProxy) close() {

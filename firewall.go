@@ -48,21 +48,23 @@ func firewallWorker(controlAddr, token string, profile firewallProfile, wechatPl
 		return
 	}
 	var restoreReason string
+	var collector *trafficCollector
+	control := &controlWriter{conn: conn}
 	defer func() {
+		collector.Stop()
 		err := session.Close()
-		conn.SetWriteDeadline(time.Now().Add(time.Second))
 		if err == nil {
 			if restoreReason != "" {
-				fmt.Fprintln(conn, "RESTORED", restoreReason)
+				_ = control.Line("RESTORED " + restoreReason)
 			} else {
-				fmt.Fprintln(conn, "STOPPED")
+				_ = control.Line("STOPPED")
 			}
 		}
 	}()
-	if _, err := fmt.Fprintln(conn, "READY"); err != nil {
+	if err := control.Line("READY"); err != nil {
 		return
 	}
-	conn.SetWriteDeadline(time.Time{})
+	collector = startTrafficCollector(profile, wechatPlugins, control)
 
 	disconnected := make(chan struct{})
 	go func() {

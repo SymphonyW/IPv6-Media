@@ -108,6 +108,8 @@ type dashboard struct {
 	logMu          sync.Mutex
 	recent         map[string]time.Time
 	stopUI         chan struct{}
+	traffic        *trafficMonitor
+	trafficState   []trafficState
 }
 
 func openDashboard(previousPort int) {
@@ -133,6 +135,7 @@ func openDashboard(previousPort int) {
 	ui := &dashboard{
 		media: dashboardProtection{phase: modeOff}, wechat: dashboardProtection{phase: modeOff},
 		recent: make(map[string]time.Time), stopUI: make(chan struct{}),
+		traffic: newTrafficMonitor(),
 	}
 	if err := ui.create(dashboardTitle); err != nil {
 		walk.MsgBox(nil, dashboardTitle, "窗口启动失败。\r\n"+err.Error(), walk.MsgBoxIconError)
@@ -154,12 +157,16 @@ func openDashboard(previousPort int) {
 	}
 	defer wechatProxy.close()
 	ui.wechat.proxy = wechatProxy
+	ui.media.proxy.setTrafficMonitor(ui.traffic, appDouyin)
+	ui.wechat.proxy.setTrafficMonitor(ui.traffic, appWeChat)
 	if previousPort != 0 {
 		for i, app := range apps {
 			ui.launched[i] = appRunning(filepath.Base(app.path))
 		}
 	}
 	ui.addEntry("info", "当前使用 Windows 的联网设置", "", "")
+	ui.sampleTraffic(time.Now())
+	go ui.trafficLoop()
 	ui.view.NavigateToString(dashboardHTML())
 	ui.window.Run()
 	close(ui.stopUI)
@@ -192,7 +199,7 @@ func (ui *dashboard) create(title string) error {
 	bg := d.SolidColorBrush{Color: walk.RGB(255, 255, 255)}
 	config := d.MainWindow{
 		AssignTo: &ui.window, Title: title,
-		Size: d.Size{Width: 1020, Height: 670}, MinSize: d.Size{Width: 690, Height: 515},
+		Size: d.Size{Width: 1100, Height: 760}, MinSize: d.Size{Width: 720, Height: 600},
 		Layout: d.VBox{MarginsZero: true, SpacingZero: true}, Background: bg,
 		Children: []d.Widget{d.Composite{AssignTo: &viewport, Background: bg, Layout: d.VBox{MarginsZero: true}, Children: []d.Widget{d.HSpacer{}, d.VSpacer{}}}},
 	}
@@ -272,6 +279,10 @@ func (ui *dashboard) handleMessage(message string) {
 		}
 	case "wechat.open":
 		ui.openWeChat()
+	case "traffic.reset":
+		ui.traffic.reset()
+		ui.sampleTraffic(time.Now())
+		ui.render()
 	case "client.0", "client.1":
 		if ui.media.proxy != nil {
 			ui.openClient(int(message[len(message)-1] - '0'))
@@ -284,13 +295,54 @@ func (ui *dashboard) render() {
 		return
 	}
 	state := struct {
-		Mode   dashboardPhase   `json:"mode"`
-		WeChat dashboardPhase   `json:"wechat"`
-		Notice string           `json:"notice"`
-		Events []dashboardEvent `json:"events"`
-	}{ui.media.phase, ui.wechat.phase, ui.notice, ui.entries}
+		Mode    dashboardPhase   `json:"mode"`
+		WeChat  dashboardPhase   `json:"wechat"`
+		Notice  string           `json:"notice"`
+		Events  []dashboardEvent `json:"events"`
+		Traffic []trafficState   `json:"traffic"`
+	}{ui.media.phase, ui.wechat.phase, ui.notice, ui.entries, ui.trafficState}
 	data, _ := json.Marshal(state)
 	ui.view.Eval("window.renderDashboard?.(" + string(data) + ")")
+}
+
+func (ui *dashboard) trafficLoop() {
+	ticker := time.NewTicker(trafficSamplePeriod)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ui.stopUI:
+			return
+		case now := <-ticker.C:
+			ui.onUI(func() {
+				ui.sampleTraffic(now)
+				ui.render()
+			})
+		}
+	}
+}
+
+// sampleTraffic evaluates the last few seconds of IPv4 and IPv6 bytes for each
+// application. It runs once per second so the dashboard keeps detecting the
+// address family even when no connection records are being produced.
+func (ui *dashboard) sampleTraffic(now time.Time) {
+	mediaActive := ui.media.phase == modeOn || ui.media.phase == modeRestored
+	wechatActive := ui.wechat.phase == modeOn || ui.wechat.phase == modeRestored
+	running := [appCount]bool{
+		appRunning(filepath.Base(apps[0].path)),
+		appRunning(filepath.Base(apps[1].path)),
+		appRunning(filepath.Base(wechatApp.path)),
+	}
+	enabled := [appCount]bool{
+		mediaActive,
+		ui.media.phase == modeOn,
+		wechatActive,
+	}
+	observed := [appCount]bool{
+		mediaActive,
+		ui.traffic.directMedia.Load(),
+		wechatActive,
+	}
+	ui.trafficState = ui.traffic.snapshot(now, running, enabled, observed)
 }
 
 func (ui *dashboard) toggle(protection *dashboardProtection, profile firewallProfile) {
@@ -357,6 +409,22 @@ func (ui *dashboard) enable(protection *dashboardProtection, profile firewallPro
 	var restoreReason string
 	for scanner.Scan() {
 		message := scanner.Text()
+		if payload, ok := strings.CutPrefix(message, "TRAFFIC "); ok {
+			var delta trafficDelta
+			if json.Unmarshal([]byte(payload), &delta) == nil {
+				ui.traffic.addDelta(delta)
+			}
+			continue
+		}
+		if message == "TRAFFIC_READY" {
+			ui.traffic.setDirect(profile, true)
+			continue
+		}
+		if reason, ok := strings.CutPrefix(message, "TRAFFIC_UNAVAILABLE "); ok {
+			ui.traffic.setDirect(profile, false)
+			ui.onUI(func() { ui.addEntry("blocked", "流量统计未启用："+reason, "", "") })
+			continue
+		}
 		if reason, ok := strings.CutPrefix(message, "RESTORED "); ok {
 			restoreReason = reason
 			break
@@ -367,6 +435,7 @@ func (ui *dashboard) enable(protection *dashboardProtection, profile firewallPro
 		ui.onUI(func() { ui.addEntry("blocked", message, "", "") })
 	}
 	conn.Close()
+	ui.traffic.setDirect(profile, false)
 	ui.onUI(func() {
 		wasDisabling := protection.phase == modeDisabling
 		protection.worker = nil

@@ -14,6 +14,12 @@
       --blue: #415ad9;
       --panel: #f6f8fc;
       --mono: 'Cascadia Mono', Consolas, monospace;
+      --v6: #0f8a6d;
+      --v6-soft: #e7f7f1;
+      --v4: #4f61c8;
+      --v4-soft: #edf0ff;
+      --warn: #b2571c;
+      --warn-soft: #fff3e5;
       font: 14px/1.5 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
       color: var(--ink);
       background: #fff;
@@ -104,9 +110,12 @@
       min-width: 0;
       min-height: 0;
       display: grid;
-      grid-template-rows: auto minmax(0, 1fr);
-      padding: clamp(24px, 4.7vh, 42px) var(--gutter) 20px;
-      gap: clamp(24px, 4.8vh, 42px);
+      grid-template-rows: auto auto minmax(0, 1fr);
+      padding: clamp(22px, 4vh, 36px) var(--gutter) 19px;
+      gap: clamp(16px, 2.7vh, 26px);
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: #cbd3e1 transparent;
     }
     .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
     h1 { font-size: 22px; font-weight: 680; letter-spacing: -.025em; }
@@ -114,16 +123,17 @@
     .rules-button { display: inline-flex; gap: 6px; align-items: center; min-height: 30px; color: var(--muted); font-size: 13px; }
     .rules-button:hover { color: var(--blue); }
     .info-mark { display: grid; place-items: center; width: 15px; height: 15px; border: 1.4px solid currentColor; border-radius: 50%; font: 650 11px/1 'Segoe UI', sans-serif; }
-    .controls { border-radius: 14px; background: var(--panel); padding-inline: 21px; }
+    .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
     .control {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      min-height: clamp(78px, 12.7vh, 99px);
-      padding-block: 13px;
+      min-height: clamp(78px, 10.2vh, 96px);
+      padding: 13px 17px;
+      border-radius: 14px;
+      background: var(--panel);
     }
-    .control + .control { border-top: 1px solid #e0e5ef; }
     .control h3 { font-size: 15px; font-weight: 620; }
     .control p { margin-top: 4px; color: var(--muted); font-size: 12.5px; }
     .switch { display: flex; align-items: center; gap: 11px; min-height: 35px; font-size: 13px; color: var(--muted); white-space: nowrap; }
@@ -138,7 +148,50 @@
       font-size: 12px; padding: 7px 11px; overflow-wrap: anywhere; max-height: 70px; overflow-y: auto;
     }
 
-    .activity { display: flex; flex-direction: column; min-height: 0; }
+    .section-copy { display: flex; flex-direction: column; gap: 2px; }
+    .section-caption { color: var(--muted); font-size: 11.5px; }
+    .traffic { min-width: 0; }
+    .traffic .section-head { align-items: flex-end; margin-bottom: 12px; }
+    .reset-button {
+      border-radius: 7px; padding: 5px 10px; color: var(--muted); font-size: 12px;
+      transition: color .15s, background .15s;
+    }
+    .reset-button:hover { color: var(--blue); background: var(--panel); }
+    .traffic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(198px, 1fr)); gap: 12px; }
+    .app-card {
+      min-width: 0; padding: 12px 14px 13px; border: 1px solid var(--line);
+      border-radius: 14px; background: #fff; box-shadow: 0 2px 9px #1a2b5908;
+    }
+    .app-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .app-head .app-icon { width: 23px; height: 23px; border-radius: 6px; font-size: 11px; background: #f0f3f9; }
+    .app-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 630; }
+    .app-presence { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .route {
+      display: inline-flex; align-items: center; gap: 6px; margin-top: 9px; padding: 2px 8px;
+      border-radius: 999px; background: #eef1f6; color: var(--muted);
+      font-size: 11.5px; font-weight: 600; line-height: 1.55; white-space: nowrap;
+    }
+    .route::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .route[data-status="ipv6"] { color: #0c7c61; background: var(--v6-soft); }
+    .route[data-status="dual"] { color: #3c50b5; background: var(--v4-soft); }
+    .route[data-status="ipv4"], .route[data-status="unavailable"] { color: var(--warn); background: var(--warn-soft); }
+    .traffic-bar { display: flex; height: 6px; margin-top: 9px; border-radius: 99px; overflow: hidden; background: #e8ecf4; }
+    .traffic-bar span { display: block; height: 100%; min-width: 0; transition: width .35s ease-out; }
+    .traffic-bar .bar-v6 { background: var(--v6); }
+    .traffic-bar .bar-v4 { background: var(--v4); }
+    .traffic-values { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin-top: 9px; }
+    .family { min-width: 0; }
+    .family-label { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10.5px; font-weight: 600; }
+    .family-label::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .family.v6 .family-label { color: #0c7c61; }
+    .family.v4 .family-label { color: #4c5bbd; }
+    .family-total {
+      display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      color: var(--ink); font: 650 14px/1.4 var(--mono);
+    }
+    .family-detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10.5px; }
+
+    .activity { display: flex; flex-direction: column; min-height: 170px; }
     .activity .section-head { margin-bottom: 13px; }
     .filters { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: #f1f3f8; }
     .filter { border-radius: 6px; padding: 4px 12px; color: var(--muted); font-size: 12px; white-space: nowrap; transition: color .15s, background .15s; }
@@ -183,7 +236,7 @@
       .brand-mark { width: 31px; height: 31px; }
       .brand-name { font-size: 22px; }
       .brand-tagline { font-size: 10px; letter-spacing: .02em; }
-      .controls { padding-inline: 15px; }
+      .control { padding: 12px 14px; }
       .control p { font-size: 12px; }
       .switch { gap: 8px; font-size: 12px; }
       .filter { padding-inline: 9px; }
@@ -196,6 +249,9 @@
       .workspace { padding-block: 16px 12px; gap: 17px; }
       .section-head, .activity .section-head { margin-bottom: 9px; }
       .control { min-height: 66px; padding-block: 8px; }
+      .traffic .section-head { margin-bottom: 8px; }
+      .app-card { padding-block: 9px 10px; }
+      .activity { min-height: 140px; }
       .notice { margin-top: 6px; max-height: 48px; }
       td { padding-block: 7px; }
       .launchers { margin-top: 25px; }
@@ -278,6 +334,87 @@
         <p class="notice" id="notice" role="status" hidden></p>
       </section>
 
+      <section class="traffic" aria-labelledby="traffic-title">
+        <div class="section-head">
+          <div class="section-copy">
+            <h2 id="traffic-title">应用流量</h2>
+            <p class="section-caption">开启保护后每秒检测一次使用情况 · 累计自本次启动</p>
+          </div>
+          <button class="reset-button" id="reset-traffic" type="button" title="清空本次流量统计">清零</button>
+        </div>
+        <div class="traffic-grid" id="traffic-grid">
+          <article class="app-card" data-app="douyin">
+            <div class="app-head">
+              <span class="app-icon" data-icon="__DOUYIN_ICON__" aria-hidden="true">抖</span>
+              <span class="app-name">抖音</span>
+              <span class="app-presence" data-role="presence">未运行</span>
+            </div>
+            <span class="route" data-role="route" data-status="idle">等待检测</span>
+            <div class="traffic-bar" data-role="bar" aria-label="IPv6 与 IPv4 累计流量占比">
+              <span class="bar-v6" data-role="v6bar"></span><span class="bar-v4" data-role="v4bar"></span>
+            </div>
+            <div class="traffic-values">
+              <div class="family v6">
+                <span class="family-label">IPv6</span>
+                <strong class="family-total" data-role="v6total">0 B</strong>
+                <span class="family-detail" data-role="v6detail">↑ 0 B · ↓ 0 B</span>
+              </div>
+              <div class="family v4">
+                <span class="family-label">IPv4</span>
+                <strong class="family-total" data-role="v4total">0 B</strong>
+                <span class="family-detail" data-role="v4detail">↑ 0 B · ↓ 0 B</span>
+              </div>
+            </div>
+          </article>
+          <article class="app-card" data-app="netease">
+            <div class="app-head">
+              <span class="app-icon" data-icon="__MUSIC_ICON__" aria-hidden="true">云</span>
+              <span class="app-name">网易云音乐</span>
+              <span class="app-presence" data-role="presence">未运行</span>
+            </div>
+            <span class="route" data-role="route" data-status="idle">等待检测</span>
+            <div class="traffic-bar" data-role="bar" aria-label="IPv6 与 IPv4 累计流量占比">
+              <span class="bar-v6" data-role="v6bar"></span><span class="bar-v4" data-role="v4bar"></span>
+            </div>
+            <div class="traffic-values">
+              <div class="family v6">
+                <span class="family-label">IPv6</span>
+                <strong class="family-total" data-role="v6total">0 B</strong>
+                <span class="family-detail" data-role="v6detail">↑ 0 B · ↓ 0 B</span>
+              </div>
+              <div class="family v4">
+                <span class="family-label">IPv4</span>
+                <strong class="family-total" data-role="v4total">0 B</strong>
+                <span class="family-detail" data-role="v4detail">↑ 0 B · ↓ 0 B</span>
+              </div>
+            </div>
+          </article>
+          <article class="app-card" data-app="wechat">
+            <div class="app-head">
+              <span class="app-icon" data-icon="__WECHAT_ICON__" aria-hidden="true">微</span>
+              <span class="app-name">微信</span>
+              <span class="app-presence" data-role="presence">未运行</span>
+            </div>
+            <span class="route" data-role="route" data-status="idle">等待检测</span>
+            <div class="traffic-bar" data-role="bar" aria-label="IPv6 与 IPv4 累计流量占比">
+              <span class="bar-v6" data-role="v6bar"></span><span class="bar-v4" data-role="v4bar"></span>
+            </div>
+            <div class="traffic-values">
+              <div class="family v6">
+                <span class="family-label">IPv6</span>
+                <strong class="family-total" data-role="v6total">0 B</strong>
+                <span class="family-detail" data-role="v6detail">↑ 0 B · ↓ 0 B</span>
+              </div>
+              <div class="family v4">
+                <span class="family-label">IPv4</span>
+                <strong class="family-total" data-role="v4total">0 B</strong>
+                <span class="family-detail" data-role="v4detail">↑ 0 B · ↓ 0 B</span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
       <section class="activity" aria-labelledby="activity">
         <div class="section-head">
           <h2 id="activity">连接记录</h2>
@@ -310,6 +447,8 @@
       <dd>Hexis 转发的请求优先使用 IPv6，仅在目标没有 IPv6 地址时使用 IPv4。IPv6 查询异常或连接失败会报错。IPv4 回退没有内容类型或流量限制。</dd>
       <dt>客户端直连</dt>
       <dd>抖音与网易云音乐开启保护后，绕过本地代理的 IPv4 直连会持续被拦截；网易云音乐不读取本地代理设置，需要由临时规则阻止 IPv4 直连才能走 IPv6。微信保护检测到 IPv4 直连被拦截时会恢复直连。转发请求仍按同一规则选择地址。</dd>
+      <dt>流量统计</dt>
+      <dd>开启保护后每秒刷新。经本地代理的流量按实际出口地址族统计；直连流量由提权后的系统内核事件统计，应用访问本机代理的环回流量不重复计入。卡片显示最近几秒使用的地址族；累计值在清零或退出 Hexis 前保留。</dd>
     </dl>
   </dialog>
   <script>
@@ -319,6 +458,22 @@
     const wechatToggle = get('wechat-toggle');
     const clients = [...document.querySelectorAll('[data-client]')];
     const filters = [...document.querySelectorAll('[data-filter]')];
+    const trafficCards = new Map([...document.querySelectorAll('.app-card')].map(card => [card.dataset.app, {
+      presence: card.querySelector('[data-role="presence"]'),
+      route: card.querySelector('[data-role="route"]'),
+      bar: card.querySelector('[data-role="bar"]'),
+      v6bar: card.querySelector('[data-role="v6bar"]'),
+      v4bar: card.querySelector('[data-role="v4bar"]'),
+      v6total: card.querySelector('[data-role="v6total"]'),
+      v4total: card.querySelector('[data-role="v4total"]'),
+      v6detail: card.querySelector('[data-role="v6detail"]'),
+      v4detail: card.querySelector('[data-role="v4detail"]')
+    }]));
+    const trafficLabels = {
+      ipv6: 'IPv6 为主', dual: 'IPv4 / IPv6 混用', ipv4: 'IPv4 为主', idle: '等待流量',
+      'not-running': '未运行', off: '保护未开启', unavailable: '统计不可用'
+    };
+    const byteUnits = ['B', 'KB', 'MB', 'GB', 'TB'];
     const types = {info: '状态', ipv6: 'IPv6', fallback: 'IPv4 回退', blocked: '已拦截'};
     const states = {off: '已关闭', starting: '开启中', on: '已开启', stopping: '关闭中', restored: '代理中'};
     const hints = {
@@ -369,6 +524,42 @@
       get('empty').hidden = shown.length > 0;
     }
 
+    function formatBytes(value) {
+      let number = Math.max(0, Number(value) || 0);
+      if (number < 1024) return `${Math.round(number)} B`;
+      let unit = 0;
+      while (number >= 1024 && unit < byteUnits.length - 1) {
+        number /= 1024;
+        unit++;
+      }
+      return `${number.toFixed(number >= 100 ? 0 : number >= 10 ? 1 : 2)} ${byteUnits[unit]}`;
+    }
+
+    function renderTraffic(items) {
+      for (const app of items || []) {
+        const card = trafficCards.get(app.key);
+        if (!card) continue;
+        const v4 = app.ipv4 || {up: 0, down: 0};
+        const v6 = app.ipv6 || {up: 0, down: 0};
+        const v4Total = Number(v4.up) + Number(v4.down);
+        const v6Total = Number(v6.up) + Number(v6.down);
+        const total = v4Total + v6Total;
+        const share = v6Total * 100 / (total || 1);
+        card.presence.textContent = app.running ? '运行中' : '未运行';
+        card.route.dataset.status = app.status;
+        card.route.textContent = trafficLabels[app.status] || '等待检测';
+        card.v6total.textContent = formatBytes(v6Total);
+        card.v4total.textContent = formatBytes(v4Total);
+        card.v6detail.textContent = `↑ ${formatBytes(v6.up)} · ↓ ${formatBytes(v6.down)}`;
+        card.v4detail.textContent = `↑ ${formatBytes(v4.up)} · ↓ ${formatBytes(v4.down)}`;
+        card.v6bar.style.width = total ? `${share.toFixed(2)}%` : '0%';
+        card.v4bar.style.width = total ? `${(100 - share).toFixed(2)}%` : '0%';
+        card.bar.setAttribute('aria-label', total
+          ? `IPv6 占 ${share.toFixed(1)}%，IPv4 占 ${(100 - share).toFixed(1)}%`
+          : '尚未统计到流量');
+      }
+    }
+
     function showState(button, hint, phase) {
       button.setAttribute('aria-checked', ['on', 'stopping', 'restored'].includes(phase));
       button.querySelector('.switch-text').textContent = states[phase];
@@ -393,6 +584,7 @@
       get('notice').hidden = !snapshot.notice;
       events = snapshot.events || [];
       renderEntries();
+      renderTraffic(snapshot.traffic);
     };
 
     function bindToggle(button, action) {
@@ -406,6 +598,7 @@
     bindToggle(wechatToggle, 'wechat.toggle');
     get('show-rules').addEventListener('click', () => get('rules').showModal());
     get('close-rules').addEventListener('click', () => get('rules').close());
+    get('reset-traffic').addEventListener('click', () => send('traffic.reset'));
     get('wechat-open').addEventListener('click', () => send('wechat.open'));
     clients.forEach(button => button.addEventListener('click', () => send(`client.${button.dataset.client}`)));
     filters.forEach(button => button.addEventListener('click', () => {
