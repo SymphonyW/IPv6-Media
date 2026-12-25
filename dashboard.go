@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -75,7 +76,6 @@ const (
 	modeEnabling  dashboardPhase = "starting"
 	modeOn        dashboardPhase = "on"
 	modeDisabling dashboardPhase = "stopping"
-	modeRestored  dashboardPhase = "restored"
 )
 
 type dashboardEvent struct {
@@ -85,31 +85,26 @@ type dashboardEvent struct {
 	Target string `json:"target,omitempty"`
 }
 
-type dashboardProtection struct {
-	phase  dashboardPhase
-	proxy  *mediaProxy
-	worker *net.TCPConn
-}
-
-func (p *dashboardProtection) busy() bool {
-	return p.phase == modeEnabling || p.phase == modeDisabling
-}
-
 type dashboard struct {
-	window         *walk.MainWindow
-	view           *edge.Chromium
-	ready          bool
-	media          dashboardProtection
-	wechat         dashboardProtection
-	notice         string
-	entries        []dashboardEvent
-	launched       [2]bool
-	wechatLaunched bool
-	logMu          sync.Mutex
-	recent         map[string]time.Time
-	stopUI         chan struct{}
-	traffic        *trafficMonitor
-	trafficState   []trafficState
+	window       *walk.MainWindow
+	view         *edge.Chromium
+	ready        bool
+	phase        dashboardPhase
+	worker       *net.TCPConn
+	policies     [appCount]appPolicy
+	proxies      [appCount]*mediaProxy
+	notice       string
+	entries      []dashboardEvent
+	launched     [appCount]bool
+	logMu        sync.Mutex
+	recent       map[string]time.Time
+	stopUI       chan struct{}
+	traffic      *trafficMonitor
+	trafficState []trafficState
+}
+
+func (ui *dashboard) busy() bool {
+	return ui.phase == modeEnabling || ui.phase == modeDisabling
 }
 
 func openDashboard(previousPort int) {
@@ -133,35 +128,35 @@ func openDashboard(previousPort int) {
 		return
 	}
 	ui := &dashboard{
-		media: dashboardProtection{phase: modeOff}, wechat: dashboardProtection{phase: modeOff},
-		recent: make(map[string]time.Time), stopUI: make(chan struct{}),
+		phase: modeOff, recent: make(map[string]time.Time), stopUI: make(chan struct{}),
 		traffic: newTrafficMonitor(),
 	}
 	if err := ui.create(dashboardTitle); err != nil {
 		walk.MsgBox(nil, dashboardTitle, "窗口启动失败。\r\n"+err.Error(), walk.MsgBoxIconError)
 		return
 	}
-	proxy, err := newMediaProxy(previousPort, false, ui.proxyEvent)
-	if err != nil {
-		walk.MsgBox(ui.window, dashboardTitle, "无法启动本地连接。\r\n"+err.Error(), walk.MsgBoxIconError)
-		ui.window.Dispose()
-		return
+	for index := 0; index < appCount; index++ {
+		port := 0
+		if index == appDouyin {
+			port = previousPort
+		}
+		proxy, err := newMediaProxy(port, false, ui.proxyEvent)
+		if err != nil {
+			message := "无法启动本地连接。\r\n" + err.Error()
+			if index == appWeChat {
+				message = "无法启动微信本地代理。\r\n" + err.Error()
+			}
+			walk.MsgBox(ui.window, dashboardTitle, message, walk.MsgBoxIconError)
+			ui.window.Dispose()
+			return
+		}
+		defer proxy.close()
+		ui.proxies[index] = proxy
+		proxy.setTrafficMonitor(ui.traffic, index)
 	}
-	defer proxy.close()
-	ui.media.proxy = proxy
-	wechatProxy, err := newMediaProxy(0, false, ui.proxyEvent)
-	if err != nil {
-		walk.MsgBox(ui.window, dashboardTitle, "无法启动微信本地代理。\r\n"+err.Error(), walk.MsgBoxIconError)
-		ui.window.Dispose()
-		return
-	}
-	defer wechatProxy.close()
-	ui.wechat.proxy = wechatProxy
-	ui.media.proxy.setTrafficMonitor(ui.traffic, appDouyin)
-	ui.wechat.proxy.setTrafficMonitor(ui.traffic, appWeChat)
 	if previousPort != 0 {
-		for i, app := range apps {
-			ui.launched[i] = appRunning(filepath.Base(app.path))
+		for index := 0; index < appCount; index++ {
+			ui.launched[index] = appRunning(filepath.Base(monitoredApplication(index).path))
 		}
 	}
 	ui.addEntry("info", "当前使用 Windows 的联网设置", "", "")
@@ -170,10 +165,8 @@ func openDashboard(previousPort int) {
 	ui.view.NavigateToString(dashboardHTML())
 	ui.window.Run()
 	close(ui.stopUI)
-	for _, protection := range []*dashboardProtection{&ui.media, &ui.wechat} {
-		if protection.worker != nil {
-			protection.worker.Close()
-		}
+	if ui.worker != nil {
+		ui.worker.Close()
 	}
 }
 
@@ -240,7 +233,7 @@ func (ui *dashboard) create(title string) error {
 		if reason != walk.CloseReasonUser {
 			return
 		}
-		if ui.media.busy() || ui.wechat.busy() {
+		if ui.busy() {
 			*cancel = true
 			return
 		}
@@ -269,24 +262,27 @@ func (ui *dashboard) handleMessage(message string) {
 	case "ready":
 		ui.ready = true
 		ui.render()
-	case "toggle":
-		if ui.media.proxy != nil {
-			ui.toggle(&ui.media, mediaFirewall)
-		}
-	case "wechat.toggle":
-		if ui.wechat.proxy != nil {
-			ui.toggle(&ui.wechat, wechatFirewall)
-		}
 	case "wechat.open":
-		ui.openWeChat()
+		ui.openClient(appWeChat)
 	case "traffic.reset":
 		ui.traffic.reset()
 		ui.sampleTraffic(time.Now())
 		ui.render()
-	case "client.0", "client.1":
-		if ui.media.proxy != nil {
-			ui.openClient(int(message[len(message)-1] - '0'))
+	case "client.0", "client.1", "client.2":
+		ui.openClient(int(message[len(message)-1] - '0'))
+	default:
+		// policy.<app index>.<ipv4|ipv6> toggles one address family for one
+		// application.
+		parts := strings.Split(message, ".")
+		if len(parts) != 3 || parts[0] != "policy" {
+			return
 		}
+		index, err := strconv.Atoi(parts[1])
+		family, ok := policyFromName(parts[2])
+		if err != nil || !ok || index < 0 || index >= appCount {
+			return
+		}
+		ui.togglePolicy(index, family)
 	}
 }
 
@@ -295,12 +291,12 @@ func (ui *dashboard) render() {
 		return
 	}
 	state := struct {
-		Mode    dashboardPhase   `json:"mode"`
-		WeChat  dashboardPhase   `json:"wechat"`
-		Notice  string           `json:"notice"`
-		Events  []dashboardEvent `json:"events"`
-		Traffic []trafficState   `json:"traffic"`
-	}{ui.media.phase, ui.wechat.phase, ui.notice, ui.entries, ui.trafficState}
+		Mode     dashboardPhase      `json:"mode"`
+		Policies [appCount]appPolicy `json:"policies"`
+		Notice   string              `json:"notice"`
+		Events   []dashboardEvent    `json:"events"`
+		Traffic  []trafficState      `json:"traffic"`
+	}{ui.phase, ui.policies, ui.notice, ui.entries, ui.trafficState}
 	data, _ := json.Marshal(state)
 	ui.view.Eval("window.renderDashboard?.(" + string(data) + ")")
 }
@@ -325,88 +321,144 @@ func (ui *dashboard) trafficLoop() {
 // application. It runs once per second so the dashboard keeps detecting the
 // address family even when no connection records are being produced.
 func (ui *dashboard) sampleTraffic(now time.Time) {
-	mediaActive := ui.media.phase == modeOn || ui.media.phase == modeRestored
-	wechatActive := ui.wechat.phase == modeOn || ui.wechat.phase == modeRestored
 	running := [appCount]bool{
 		appRunning(filepath.Base(apps[0].path)),
 		appRunning(filepath.Base(apps[1].path)),
 		appRunning(filepath.Base(wechatApp.path)),
 	}
-	enabled := [appCount]bool{
-		mediaActive,
-		ui.media.phase == modeOn,
-		wechatActive,
-	}
-	observed := [appCount]bool{
-		mediaActive,
-		ui.traffic.directMedia.Load(),
-		wechatActive,
+	var enabled, observed [appCount]bool
+	for index := 0; index < appCount; index++ {
+		enabled[index] = ui.phase == modeOn && ui.policies[index] != policyOff
+		observed[index] = ui.phase == modeOn && ui.traffic.direct.Load()
 	}
 	ui.trafficState = ui.traffic.snapshot(now, running, enabled, observed)
 }
 
-func (ui *dashboard) toggle(protection *dashboardProtection, profile firewallProfile) {
-	if ui.media.busy() || ui.wechat.busy() {
+func (ui *dashboard) togglePolicy(index int, family appPolicy) {
+	if ui.busy() || index < 0 || index >= appCount {
 		return
 	}
-	switch protection.phase {
-	case modeOff:
-		targets := apps
-		if profile == wechatFirewall {
-			targets = []application{wechatApp}
+	next := ui.policies[index].toggle(family)
+	if next != policyOff {
+		if _, err := os.Stat(monitoredApplication(index).path); err != nil {
+			message := fmt.Sprintf("找不到%s", monitoredApplication(index).name)
+			ui.addEntry("blocked", message, "", message)
+			return
 		}
-		for _, app := range targets {
-			if _, err := os.Stat(app.path); err != nil {
-				message := fmt.Sprintf("找不到%s", app.name)
-				ui.addEntry("blocked", message, "", message)
+	}
+	ui.policies[index] = next
+	if ui.proxies[index] != nil {
+		ui.proxies[index].setPolicy(next)
+	}
+
+	switch ui.phase {
+	case modeOff:
+		if anyActivePolicy(ui.policies) {
+			ui.phase = modeEnabling
+			ui.notice = ""
+			initial := ui.policies
+			ui.addEntry("info", "正在启用流量保护", "", "")
+			go ui.startWorker(initial)
+			return
+		}
+	case modeOn:
+		if anyActivePolicy(ui.policies) {
+			if err := ui.sendPolicy(); err != nil {
+				ui.addEntry("blocked", "更新流量保护失败："+err.Error(), "", "")
 				return
 			}
-		}
-		ui.updateMode(protection, modeEnabling)
-		protection.proxy.setProtected(true)
-		go ui.enable(protection, profile)
-	case modeRestored:
-		protection.proxy.setProtected(false)
-		ui.updateMode(protection, modeOff)
-	case modeOn:
-		ui.updateMode(protection, modeDisabling)
-		if err := protection.worker.CloseWrite(); err != nil {
-			protection.worker.Close()
+		} else {
+			ui.phase = modeDisabling
+			ui.notice = ""
+			ui.sampleTraffic(time.Now())
+			ui.addEntry("info", "正在关闭流量保护", "", "")
+			if ui.worker != nil {
+				_ = ui.worker.CloseWrite()
+			}
+			return
 		}
 	}
+	ui.sampleTraffic(time.Now())
+	ui.render()
 }
 
-func (ui *dashboard) enable(protection *dashboardProtection, profile firewallProfile) {
-	label := "抖音与网易云音乐"
-	if profile == wechatFirewall {
-		label = "微信"
+func (ui *dashboard) sendPolicy() error {
+	if ui.worker == nil {
+		return errors.New("流量保护尚未就绪")
 	}
-	conn, reader, err := startFirewall(profile)
+	if err := ui.worker.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(ui.worker, "POLICY "+encodePolicySpec(ui.policies))
+	_ = ui.worker.SetWriteDeadline(time.Time{})
+	return err
+}
+
+func (ui *dashboard) startWorker(initial [appCount]appPolicy) {
+	conn, reader, err := startFirewall(initial)
 	if err != nil {
 		ui.onUI(func() {
-			ui.updateMode(protection, modeRestored)
-			ui.addEntry("info", err.Error(), "", label+"的本地代理已开启，直连由客户端处理。")
+			if ui.phase != modeEnabling {
+				return
+			}
+			ui.phase = modeOff
+			ui.policies = [appCount]appPolicy{}
+			for index := range ui.proxies {
+				if ui.proxies[index] != nil {
+					ui.proxies[index].setPolicy(policyOff)
+				}
+			}
+			message := err.Error()
+			ui.sampleTraffic(time.Now())
+			ui.addEntry("info", message, "", message)
 		})
 		return
 	}
 	ui.onUI(func() {
-		protection.worker = conn.(*net.TCPConn)
-		ui.updateMode(protection, modeOn)
-		ui.addEntry("info", label+"已启用 IPv6 优先", "", "")
-		if profile == wechatFirewall {
-			if !ui.wechatLaunched && appRunning(filepath.Base(wechatApp.path)) {
-				ui.addEntry("info", "微信已在运行。从托盘退出后，可在快捷启动中重新打开以使用本地代理。", "", "")
-			}
+		if ui.phase != modeEnabling {
+			conn.Close()
 			return
 		}
-		for i, app := range apps {
-			if !ui.launched[i] && appRunning(filepath.Base(app.path)) {
+		ui.worker = conn.(*net.TCPConn)
+		ui.phase = modeOn
+		ui.addEntry("info", "流量保护已启用", "", "")
+		for index := 0; index < appCount; index++ {
+			if ui.policies[index] == policyOff || ui.launched[index] {
+				continue
+			}
+			app := monitoredApplication(index)
+			if appRunning(filepath.Base(app.path)) {
 				ui.addEntry("info", app.name+"已在运行。从托盘退出后，可在快捷启动中重新打开以使用本地代理。", "", "")
 			}
 		}
 	})
+	ui.readWorker(reader)
+	ui.onUI(func() {
+		if ui.worker != conn {
+			return
+		}
+		ui.worker = nil
+		ui.traffic.setDirect(false)
+		if ui.phase == modeDisabling {
+			ui.phase = modeOff
+			ui.sampleTraffic(time.Now())
+			ui.addEntry("info", "流量保护已关闭，已恢复 Windows 的联网设置", "", "")
+			return
+		}
+		ui.phase = modeOff
+		ui.policies = [appCount]appPolicy{}
+		for index := range ui.proxies {
+			if ui.proxies[index] != nil {
+				ui.proxies[index].setPolicy(policyOff)
+			}
+		}
+		ui.sampleTraffic(time.Now())
+		ui.addEntry("blocked", "流量保护已停止，已恢复 Windows 的联网设置", "", "")
+	})
+}
+
+func (ui *dashboard) readWorker(reader *bufio.Reader) {
 	scanner := bufio.NewScanner(reader)
-	var restoreReason string
 	for scanner.Scan() {
 		message := scanner.Text()
 		if payload, ok := strings.CutPrefix(message, "TRAFFIC "); ok {
@@ -417,56 +469,38 @@ func (ui *dashboard) enable(protection *dashboardProtection, profile firewallPro
 			continue
 		}
 		if message == "TRAFFIC_READY" {
-			ui.traffic.setDirect(profile, true)
+			ui.traffic.setDirect(true)
 			continue
 		}
 		if reason, ok := strings.CutPrefix(message, "TRAFFIC_UNAVAILABLE "); ok {
-			ui.traffic.setDirect(profile, false)
+			ui.traffic.setDirect(false)
 			ui.onUI(func() { ui.addEntry("blocked", "流量统计未启用："+reason, "", "") })
 			continue
 		}
-		if reason, ok := strings.CutPrefix(message, "RESTORED "); ok {
-			restoreReason = reason
-			break
+		if strings.HasPrefix(message, "POLICY_APPLIED ") {
+			continue
 		}
-		if message == "STOPPED" {
-			break
+		if reason, ok := strings.CutPrefix(message, "POLICY_ERROR "); ok {
+			ui.onUI(func() { ui.addEntry("blocked", "更新流量保护失败："+reason, "", "") })
+			continue
+		}
+		if message == "READY" || message == "STOPPED" {
+			continue
 		}
 		ui.onUI(func() { ui.addEntry("blocked", message, "", "") })
 	}
-	conn.Close()
-	ui.traffic.setDirect(profile, false)
-	ui.onUI(func() {
-		wasDisabling := protection.phase == modeDisabling
-		protection.worker = nil
-		if wasDisabling {
-			protection.proxy.setProtected(false)
-			ui.updateMode(protection, modeOff)
-			ui.addEntry("info", label+"已恢复 Windows 的联网设置", "", "")
-			return
-		}
-		ui.updateMode(protection, modeRestored)
-		if restoreReason != "" {
-			message := restoreReason + "。已恢复直连，本地代理继续使用 IPv6 优先策略。"
-			ui.addEntry("info", message, "", message)
-			return
-		}
-		ui.addEntry("info", label+"的直连过滤已停止，本地代理继续使用 IPv6 优先策略。", "", "")
-	})
-}
-
-func (ui *dashboard) updateMode(protection *dashboardProtection, phase dashboardPhase) {
-	protection.phase = phase
-	ui.notice = ""
-	ui.render()
 }
 
 func (ui *dashboard) openClient(index int) {
-	if ui.media.busy() {
+	if ui.busy() || index < 0 || index >= appCount {
 		return
 	}
-	app := apps[index]
-	if err := launchClient(app, ui.media.proxy.listener.Addr().String()); err != nil {
+	proxy := ui.proxies[index]
+	if proxy == nil {
+		return
+	}
+	app := monitoredApplication(index)
+	if err := launchClient(app, proxy.listener.Addr().String()); err != nil {
 		ui.addEntry("info", err.Error(), "", "")
 		return
 	}
@@ -474,23 +508,9 @@ func (ui *dashboard) openClient(index int) {
 	ui.addEntry("info", "正在打开"+app.name, "", "")
 }
 
-func (ui *dashboard) openWeChat() {
-	if ui.wechat.busy() || ui.wechat.proxy == nil {
-		return
-	}
-	if err := launchClient(wechatApp, ui.wechat.proxy.listener.Addr().String()); err != nil {
-		ui.addEntry("info", err.Error(), "", "")
-		return
-	}
-	ui.wechatLaunched = true
-	ui.addEntry("info", "正在打开微信", "", "")
-}
-
 func (ui *dashboard) hasLaunchedClients() bool {
-	if ui.wechatLaunched && appRunning(filepath.Base(wechatApp.path)) {
-		return true
-	}
-	for index, app := range apps {
+	for index := 0; index < appCount; index++ {
+		app := monitoredApplication(index)
 		if ui.launched[index] && appRunning(filepath.Base(app.path)) {
 			return true
 		}
@@ -544,7 +564,7 @@ func (ui *dashboard) proxyEvent(host, detail string) {
 			kind = "fallback"
 		case strings.Contains(detail, "阻止"), strings.Contains(detail, "异常"), strings.Contains(detail, "失败"):
 			kind = "blocked"
-			if ui.media.phase != modeOff || ui.wechat.phase != modeOff {
+			if ui.phase == modeOn {
 				notice = detail
 			}
 		}

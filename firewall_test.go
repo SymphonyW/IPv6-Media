@@ -3,24 +3,27 @@ package main
 import (
 	"net/netip"
 	"testing"
-	"time"
 
 	"github.com/tailscale/wf"
 )
 
-func TestCompatibilityPreservesLoopback(t *testing.T) {
-	rules := firewallRules()
+func hasRemoteMask(rule wf.Rule) bool {
+	for _, cond := range rule.Conditions {
+		if cond.Field == wf.FieldFlags && cond.Op == wf.MatchTypeFlagsNoneSet && cond.Value == uint32(firewallNotLoopback) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestIPv6OnlyRulesBlockIPv4AndMappedIPv6(t *testing.T) {
+	rules := firewallRules(policyIPv6Only)
 	if len(rules) != 2 || rules[0].Layer != wf.LayerALEAuthConnectV4 || rules[1].Layer != wf.LayerALEAuthConnectV6 {
-		t.Fatalf("expected two outgoing rules, got %+v", rules)
+		t.Fatalf("IPv6-only rules = %+v", rules)
 	}
 	for _, rule := range rules {
-		var skipsLoopback bool
-		for _, cond := range rule.Conditions {
-			skipsLoopback = skipsLoopback ||
-				cond.Field == wf.FieldFlags && cond.Op == wf.MatchTypeFlagsNoneSet && cond.Value == uint32(1)
-		}
-		if !skipsLoopback {
-			t.Errorf("%v would block the local proxy", rule.Layer)
+		if rule.Action != wf.ActionBlock || !hasRemoteMask(rule) {
+			t.Errorf("IPv6-only rule does not block non-loopback traffic: %+v", rule)
 		}
 	}
 	mapped := rules[1].Conditions
@@ -30,40 +33,48 @@ func TestCompatibilityPreservesLoopback(t *testing.T) {
 	}
 }
 
-func TestCompatibilityRestoresAfterIPv4Block(t *testing.T) {
-	since := time.Now()
-	now := since.Add(time.Second)
-	apps := map[string]string{"weixin.exe": "微信"}
-	ignored := []*wf.DropEvent{
-		{Timestamp: since, AppID: "weixin.exe", RemoteAddr: netip.MustParseAddrPort("192.0.2.1:443")},
-		{Timestamp: now, AppID: "other.exe", RemoteAddr: netip.MustParseAddrPort("192.0.2.1:443")},
-		{Timestamp: now, AppID: "weixin.exe", RemoteAddr: netip.MustParseAddrPort("127.0.0.1:7890")},
-		{Timestamp: now, AppID: "weixin.exe", RemoteAddr: netip.MustParseAddrPort("[::ffff:127.0.0.1]:7890")},
-		{Timestamp: now, AppID: "weixin.exe", RemoteAddr: netip.MustParseAddrPort("[2001:db8::1]:443")},
+func TestIPv4OnlyRulesBlockNativeIPv6AndPermitMapped(t *testing.T) {
+	rules := firewallRules(policyIPv4Only)
+	if len(rules) != 2 {
+		t.Fatalf("IPv4-only rule count = %d", len(rules))
 	}
-	if event := blockedIPv4Connection(ignored, apps, since); event != nil {
-		t.Fatalf("unrelated connection %s triggered recovery", event.RemoteAddr)
-	}
-	for _, endpoint := range []string{"192.0.2.1:443", "[::ffff:192.0.2.1]:443"} {
-		address := netip.MustParseAddrPort(endpoint)
-		events := append(ignored, &wf.DropEvent{Timestamp: now, AppID: "WEIXIN.EXE", RemoteAddr: address})
-		if got := blockedIPv4Connection(events, apps, since); got == nil || got.RemoteAddr != address {
-			t.Errorf("blocked IPv4 connection %s triggered recovery for %v", address, got)
+	var permit, block *wf.Rule
+	for index := range rules {
+		rule := &rules[index]
+		if rule.Layer != wf.LayerALEAuthConnectV6 || !hasRemoteMask(*rule) {
+			t.Fatalf("IPv4-only rule has unexpected layer/conditions: %+v", *rule)
 		}
+		switch rule.Action {
+		case wf.ActionPermit:
+			permit = rule
+		case wf.ActionBlock:
+			block = rule
+		}
+	}
+	if permit == nil || block == nil {
+		t.Fatal("IPv4-only rules need both a mapped-address permit and an IPv6 block")
+	}
+	if permit.Weight <= block.Weight {
+		t.Fatalf("mapped permit weight %d must exceed block weight %d", permit.Weight, block.Weight)
+	}
+	var mapped bool
+	for _, cond := range permit.Conditions {
+		mapped = mapped || cond.Field == wf.FieldIPRemoteAddress && cond.Op == wf.MatchTypeEqual &&
+			cond.Value == netip.MustParsePrefix("::ffff:0:0/96")
+	}
+	if !mapped {
+		t.Error("the permit rule must target IPv4-mapped IPv6 addresses")
+	}
+	if len(block.Conditions) != 1 {
+		t.Errorf("the IPv6 block rule should cover all non-loopback IPv6: %+v", block.Conditions)
 	}
 }
 
-func TestOnlyWeChatRestoresAfterBlockedIPv4(t *testing.T) {
-	for _, tt := range []struct {
-		profile firewallProfile
-		want    bool
-	}{
-		{profile: wechatFirewall, want: true},
-		{profile: mediaFirewall, want: false},
-		{profile: allFirewall, want: false},
-	} {
-		if got := tt.profile.restoresOnBlockedIPv4(); got != tt.want {
-			t.Errorf("profile %q: restoresOnBlockedIPv4() = %v, want %v", tt.profile, got, tt.want)
-		}
+func TestMixedAndOffPoliciesHaveNoBlockingRules(t *testing.T) {
+	if rules := firewallRules(policyMixed); len(rules) != 0 {
+		t.Fatalf("mixed policy rules = %+v", rules)
+	}
+	if rules := firewallRules(policyOff); len(rules) != 0 {
+		t.Fatalf("off policy rules = %+v", rules)
 	}
 }

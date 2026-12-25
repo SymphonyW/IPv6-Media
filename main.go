@@ -49,7 +49,7 @@ func main() {
 	switch mode {
 	case "--firewall-worker":
 		if len(os.Args) == 6 {
-			firewallWorker(os.Args[2], os.Args[3], firewallProfile(os.Args[4]), os.Args[5])
+			firewallWorker(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
 		}
 	case "--check-proxy":
 		listener, server, err := startProxy()
@@ -100,7 +100,11 @@ func run(checkOnly, launchAll bool) error {
 	defer server.Close()
 	fmt.Println("抖音、网易云音乐与微信 · 流量保护")
 	fmt.Println("请在 Windows 权限窗口选择“是”，用于开启临时出站过滤。")
-	control, reader, err := startFirewall(allFirewall)
+	policies := policiesForProfile(allFirewall)
+	if _, err := os.Stat(wechatApp.path); err != nil {
+		policies[appWeChat] = policyOff
+	}
+	control, reader, err := startFirewall(policies)
 	if err != nil {
 		return err
 	}
@@ -205,9 +209,9 @@ func appRunning(name string) bool {
 	return false
 }
 
-func startFirewall(profile firewallProfile) (net.Conn, *bufio.Reader, error) {
+func startFirewall(policies [appCount]appPolicy) (net.Conn, *bufio.Reader, error) {
 	var wechatPlugins string
-	if profile != mediaFirewall {
+	if policies[appWeChat] != policyOff {
 		configDir, err := os.UserConfigDir()
 		if err != nil {
 			return nil, nil, fmt.Errorf("找不到当前用户的微信插件目录：%w", err)
@@ -229,7 +233,7 @@ func startFirewall(profile firewallProfile) (net.Conn, *bufio.Reader, error) {
 		return nil, nil, err
 	}
 	args := windows.ComposeCommandLine([]string{
-		"--firewall-worker", listener.Addr().String(), token, string(profile), wechatPlugins,
+		"--firewall-worker", listener.Addr().String(), token, encodePolicySpec(policies), wechatPlugins,
 	})
 	if err := windows.ShellExecute(0, windows.StringToUTF16Ptr("runas"), windows.StringToUTF16Ptr(exe), windows.StringToUTF16Ptr(args), nil, windows.SW_HIDE); err != nil {
 		return nil, nil, fmt.Errorf("Windows 未授予管理员权限（%w）", err)

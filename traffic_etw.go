@@ -41,7 +41,7 @@ type trafficRoot struct {
 	app int
 }
 
-func trafficRoots(profile firewallProfile, wechatPlugins string) []trafficRoot {
+func trafficRoots(policies [appCount]appPolicy, wechatPlugins string) []trafficRoot {
 	var roots []trafficRoot
 	add := func(dir string, app int) {
 		if dir == "" {
@@ -56,18 +56,15 @@ func trafficRoots(profile firewallProfile, wechatPlugins string) []trafficRoot {
 		}
 		roots = append(roots, trafficRoot{dir: clean, app: app})
 	}
-	switch profile {
-	case mediaFirewall:
+	if policies[appDouyin] != policyOff {
 		add(filepath.Dir(apps[0].path), appDouyin)
+	}
+	if policies[appNetease] != policyOff {
 		add(filepath.Dir(apps[1].path), appNetease)
-	case wechatFirewall:
+	}
+	if policies[appWeChat] != policyOff {
 		add(filepath.Dir(wechatApp.path), appWeChat)
 		add(wechatPlugins, appWeChat)
-	case allFirewall:
-		add(filepath.Dir(wechatApp.path), appWeChat)
-		add(wechatPlugins, appWeChat)
-		add(filepath.Dir(apps[0].path), appDouyin)
-		add(filepath.Dir(apps[1].path), appNetease)
 	}
 	return roots
 }
@@ -161,9 +158,8 @@ func (w *controlWriter) Line(line string) error {
 }
 
 type trafficCollector struct {
-	profile firewallProfile
-	roots   []trafficRoot
-	out     *controlWriter
+	roots atomic.Pointer[[]trafficRoot]
+	out   *controlWriter
 
 	pids   atomic.Pointer[map[uint32]int]
 	counts [appCount]trafficCounterSet
@@ -175,17 +171,6 @@ type trafficCollector struct {
 	wg       sync.WaitGroup
 }
 
-func trafficTraceName(profile firewallProfile) string {
-	switch profile {
-	case wechatFirewall:
-		return "Hexis-Network-WeChat"
-	case allFirewall:
-		return "Hexis-Network-All"
-	default:
-		return "Hexis-Network-Media"
-	}
-}
-
 func cleanControlError(err error) string {
 	text := strings.ReplaceAll(err.Error(), "\r", " ")
 	text = strings.ReplaceAll(text, "\n", " ")
@@ -195,17 +180,17 @@ func cleanControlError(err error) string {
 	return text
 }
 
-// startTrafficCollector enables Kernel-Network ETW collection for the target
-// applications in this worker profile. It requires the elevated token the
+// startTrafficCollector enables Kernel-Network ETW collection for the
+// applications with an active policy. It requires the elevated token the
 // firewall worker already has. Failure is reported to the dashboard without
 // affecting firewall operation.
-func startTrafficCollector(profile firewallProfile, wechatPlugins string, out *controlWriter) *trafficCollector {
+func startTrafficCollector(policies [appCount]appPolicy, wechatPlugins string, out *controlWriter) *trafficCollector {
 	collector := &trafficCollector{
-		profile: profile,
-		roots:   trafficRoots(profile, wechatPlugins),
-		out:     out,
-		done:    make(chan struct{}),
+		out:  out,
+		done: make(chan struct{}),
 	}
+	roots := trafficRoots(policies, wechatPlugins)
+	collector.roots.Store(&roots)
 	empty := make(map[uint32]int)
 	collector.pids.Store(&empty)
 	if err := collector.startETW(); err != nil {
@@ -219,7 +204,7 @@ func startTrafficCollector(profile firewallProfile, wechatPlugins string, out *c
 }
 
 func (c *trafficCollector) startETW() error {
-	session := etw.NewRealTimeSession(trafficTraceName(c.profile))
+	session := etw.NewRealTimeSession("Hexis-Network")
 	provider := etw.Provider{
 		GUID:            kernelNetworkProviderGUID,
 		Name:            "Microsoft-Windows-Kernel-Network",
@@ -286,6 +271,11 @@ func (c *trafficCollector) handleRecord(record *etw.EventRecord) bool {
 
 func (c *trafficCollector) refreshPIDs() {
 	table := make(map[uint32]int)
+	roots := c.roots.Load()
+	if roots == nil {
+		c.pids.Store(&table)
+		return
+	}
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		c.pids.Store(&table)
@@ -307,11 +297,16 @@ func (c *trafficCollector) refreshPIDs() {
 			continue
 		}
 		image := windows.UTF16ToString(buffer[:size])
-		if app, ok := trafficAppForImage(c.roots, image); ok {
+		if app, ok := trafficAppForImage(*roots, image); ok {
 			table[entry.ProcessID] = app
 		}
 	}
 	c.pids.Store(&table)
+}
+
+func (c *trafficCollector) SetRoots(roots []trafficRoot) {
+	c.roots.Store(&roots)
+	c.refreshPIDs()
 }
 
 func (c *trafficCollector) flush() {

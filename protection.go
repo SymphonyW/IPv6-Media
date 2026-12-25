@@ -21,10 +21,29 @@ func newMediaProtection(log func(string, string)) *mediaProtection {
 }
 
 func (p *mediaProtection) connect(ctx context.Context, _, address string) (net.Conn, error) {
-	conn, err := p.ipv6.dial(ctx, address, p.lookup, p.dial, p.log)
-	if !errors.Is(err, errNoIPv6) {
-		return conn, err
+	return p.connectWithPolicy(ctx, address, policyMixed)
+}
+
+// connectWithPolicy applies one application's allowed address families to an
+// upstream connection. Mixed policy keeps the IPv6-first behavior and falls
+// back to IPv4 only after DNS confirms there is no IPv6 address.
+func (p *mediaProtection) connectWithPolicy(ctx context.Context, address string, policy appPolicy) (net.Conn, error) {
+	if policy.allowsIPv6() {
+		conn, err := p.ipv6.dial(ctx, address, p.lookup, p.dial, p.log)
+		if err == nil {
+			return conn, nil
+		}
+		if !policy.allowsIPv4() || !errors.Is(err, errNoIPv6) {
+			return nil, err
+		}
 	}
+	if !policy.allowsIPv4() {
+		return nil, errNoIPv6
+	}
+	return p.connectIPv4(ctx, address, policy == policyIPv4Only)
+}
+
+func (p *mediaProtection) connectIPv4(ctx context.Context, address string, explicit bool) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -33,6 +52,7 @@ func (p *mediaProtection) connect(ctx context.Context, _, address string) (net.C
 	defer cancel()
 
 	var ips []netip.Addr
+	var err error
 	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
 		ips = []netip.Addr{ip.Unmap()}
 	} else {
@@ -44,6 +64,7 @@ func (p *mediaProtection) connect(ctx context.Context, _, address string) (net.C
 	}
 
 	err = errors.New("没有可用的 IPv4 地址")
+	var conn net.Conn
 	for _, ip := range ips {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -54,7 +75,11 @@ func (p *mediaProtection) connect(ctx context.Context, _, address string) (net.C
 		}
 		conn, err = p.dial(ctx, "tcp4", net.JoinHostPort(ip.String(), port))
 		if err == nil {
-			p.log(host, "IPv4 已连接 "+ip.String()+"（无 IPv6 地址）")
+			if explicit {
+				p.log(host, "IPv4 已连接 "+ip.String()+"（仅 IPv4）")
+			} else {
+				p.log(host, "IPv4 已连接 "+ip.String()+"（无 IPv6 地址）")
+			}
 			return conn, nil
 		}
 	}

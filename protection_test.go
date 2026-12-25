@@ -2,12 +2,89 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestProtectionHonorsFamilyPolicy(t *testing.T) {
+	noAAAA := &net.DNSError{IsNotFound: true}
+	v6 := netip.MustParseAddr("2001:db8::1")
+	for _, tt := range []struct {
+		name       string
+		policy     appPolicy
+		answer     []netip.Addr
+		dnsErr     error
+		dialErr    error
+		wantErr    error
+		wantLookup []string
+		wantDial   []string
+		wantLog    string
+	}{
+		{
+			name: "IPv4 only skips IPv6", policy: policyIPv4Only, answer: []netip.Addr{v6},
+			wantLookup: []string{"ip4"}, wantDial: []string{"tcp4 192.0.2.1:443"}, wantLog: "仅 IPv4",
+		},
+		{
+			name: "IPv6 only connects over IPv6", policy: policyIPv6Only, answer: []netip.Addr{v6},
+			wantLookup: []string{"ip6"}, wantDial: []string{"tcp6 [2001:db8::1]:443"}, wantLog: "IPv6 已连接",
+		},
+		{
+			name: "IPv6 only does not fall back", policy: policyIPv6Only, dnsErr: noAAAA, wantErr: errNoIPv6,
+			wantLookup: []string{"ip6"},
+		},
+		{
+			name: "IPv6 only does not fall back after connect failure", policy: policyIPv6Only, answer: []netip.Addr{v6},
+			dialErr: context.DeadlineExceeded, wantLookup: []string{"ip6"}, wantDial: []string{"tcp6 [2001:db8::1]:443"},
+		},
+		{
+			name: "mixed falls back when there is no IPv6", policy: policyMixed, dnsErr: noAAAA,
+			wantLookup: []string{"ip6", "ip4"}, wantDial: []string{"tcp4 192.0.2.1:443"}, wantLog: "无 IPv6 地址",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var log string
+			var lookups, dials []string
+			p := &mediaProtection{
+				lookup: func(_ context.Context, network, _ string) ([]netip.Addr, error) {
+					lookups = append(lookups, network)
+					if network == "ip6" {
+						return tt.answer, tt.dnsErr
+					}
+					return []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil
+				},
+				dial: func(_ context.Context, network, address string) (net.Conn, error) {
+					dials = append(dials, network+" "+address)
+					if tt.dialErr != nil {
+						return nil, tt.dialErr
+					}
+					conn, peer := net.Pipe()
+					t.Cleanup(func() { conn.Close(); peer.Close() })
+					return conn, nil
+				},
+				log: func(_ string, detail string) { log = detail },
+			}
+			conn, err := p.connectWithPolicy(context.Background(), "media.example:443", tt.policy)
+			if !slices.Equal(lookups, tt.wantLookup) || !slices.Equal(dials, tt.wantDial) ||
+				(tt.wantLog != "" && !strings.Contains(log, tt.wantLog)) {
+				t.Fatalf("lookups: %v, dials: %v, log: %q, error: %v", lookups, dials, log, err)
+			}
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == nil && tt.dialErr == nil && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			wantSuccess := len(tt.wantDial) > 0 && tt.dialErr == nil && tt.wantErr == nil
+			if (err == nil) != wantSuccess || (conn != nil) != wantSuccess {
+				t.Fatalf("unexpected connection %v, error %v", conn, err)
+			}
+		})
+	}
+}
 
 func TestProtectionSelectsAddressFamily(t *testing.T) {
 	noAAAA := &net.DNSError{IsNotFound: true}

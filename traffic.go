@@ -106,9 +106,8 @@ type trafficPoint struct {
 // network bytes reported by the elevated ETW collector. Counters are atomic so
 // proxy read/write goroutines never block the UI thread.
 type trafficMonitor struct {
-	counters     [appCount]trafficCounterSet
-	directMedia  atomic.Bool
-	directWechat atomic.Bool
+	counters [appCount]trafficCounterSet
+	direct   atomic.Bool
 
 	prev    [appCount]trafficTotals
 	history [appCount][]trafficPoint
@@ -160,16 +159,8 @@ func (m *trafficMonitor) addDelta(delta trafficDelta) bool {
 	return true
 }
 
-func (m *trafficMonitor) setDirect(profile firewallProfile, active bool) {
-	switch profile {
-	case mediaFirewall:
-		m.directMedia.Store(active)
-	case wechatFirewall:
-		m.directWechat.Store(active)
-	case allFirewall:
-		m.directMedia.Store(active)
-		m.directWechat.Store(active)
-	}
+func (m *trafficMonitor) setDirect(active bool) {
+	m.direct.Store(active)
 }
 
 func (m *trafficMonitor) reset() {

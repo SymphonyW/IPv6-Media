@@ -60,11 +60,23 @@ func newMediaProxy(port int, protected bool, log func(string, string)) (*mediaPr
 }
 
 func (p *mediaProxy) setProtected(protected bool) {
+	policy := policyOff
+	if protected {
+		policy = policyMixed
+	}
+	p.setPolicy(policy)
+}
+
+// setPolicy rebuilds the route so existing tunnels are closed and new
+// connections follow the application's current IPv4/IPv6 permissions.
+func (p *mediaProxy) setPolicy(policy appPolicy) {
 	route := &proxyRoute{}
 	route.context, route.cancel = context.WithCancel(context.Background())
 	route.transport = &http.Transport{IdleConnTimeout: 45 * time.Second, ResponseHeaderTimeout: 20 * time.Second}
-	if protected {
-		route.dial = p.protect.connect
+	if policy != policyOff {
+		route.dial = func(ctx context.Context, _, address string) (net.Conn, error) {
+			return p.protect.connectWithPolicy(ctx, address, policy)
+		}
 		if p.traffic != nil {
 			route.dial = p.traffic.wrapDial(p.trafficApp, route.dial)
 		}

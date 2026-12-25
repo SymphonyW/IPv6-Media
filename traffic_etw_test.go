@@ -106,7 +106,7 @@ func TestDecodeTrafficRecordRejectsLoopbackAndInvalidPayloads(t *testing.T) {
 }
 
 func TestTrafficRootsMapApplicationExecutables(t *testing.T) {
-	media := trafficRoots(mediaFirewall, "")
+	media := trafficRoots([appCount]appPolicy{policyMixed, policyMixed, policyOff}, "")
 	if app, ok := trafficAppForImage(media, `D:\CloudMusic\cloudmusic.exe`); !ok || app != appNetease {
 		t.Fatalf("NetEase main process mapped to app %d, %v", app, ok)
 	}
@@ -119,8 +119,12 @@ func TestTrafficRootsMapApplicationExecutables(t *testing.T) {
 	if _, ok := trafficAppForImage(media, `D:\CloudMusic-backup\other.exe`); ok {
 		t.Fatal("a sibling directory was attributed to NetEase")
 	}
-	wechat := trafficRoots(wechatFirewall, `C:\Users\example\AppData\Roaming\Tencent\xwechat\xplugin\Plugins`)
+	wechat := trafficRoots([appCount]appPolicy{policyOff, policyOff, policyIPv6Only}, `C:\Users\example\AppData\Roaming\Tencent\xwechat\xplugin\Plugins`)
 	if app, ok := trafficAppForImage(wechat, `C:\Users\example\AppData\Roaming\Tencent\xwechat\xplugin\Plugins\plugin.exe`); !ok || app != appWeChat {
 		t.Fatalf("WeChat plugin mapped to app %d, %v", app, ok)
+	}
+	off := trafficRoots([appCount]appPolicy{policyOff, policyOff, policyOff}, "")
+	if len(off) != 0 {
+		t.Fatalf("disabled applications still have traffic roots: %+v", off)
 	}
 }
