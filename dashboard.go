@@ -163,6 +163,8 @@ func openDashboard(previousPort int) {
 	ui.sampleTraffic(time.Now())
 	go ui.trafficLoop()
 	ui.view.NavigateToString(dashboardHTML())
+	ui.phase = modeEnabling
+	go ui.startWorker([appCount]appPolicy{})
 	ui.window.Run()
 	close(ui.stopUI)
 	if ui.worker != nil {
@@ -328,7 +330,8 @@ func (ui *dashboard) sampleTraffic(now time.Time) {
 	}
 	var enabled, observed [appCount]bool
 	for index := 0; index < appCount; index++ {
-		enabled[index] = ui.phase == modeOn && ui.policies[index] != policyOff
+		// Traffic accounting is independent of the protection switches.
+		enabled[index] = ui.phase == modeOn
 		observed[index] = ui.phase == modeOn && ui.traffic.direct.Load()
 	}
 	ui.trafficState = ui.traffic.snapshot(now, running, enabled, observed)
@@ -362,19 +365,10 @@ func (ui *dashboard) togglePolicy(index int, family appPolicy) {
 			return
 		}
 	case modeOn:
-		if anyActivePolicy(ui.policies) {
-			if err := ui.sendPolicy(); err != nil {
-				ui.addEntry("blocked", "更新流量保护失败："+err.Error(), "", "")
-				return
-			}
-		} else {
-			ui.phase = modeDisabling
-			ui.notice = ""
-			ui.sampleTraffic(time.Now())
-			ui.addEntry("info", "正在关闭流量保护", "", "")
-			if ui.worker != nil {
-				_ = ui.worker.CloseWrite()
-			}
+		// Even with every switch off the worker stays alive: it keeps ETW
+		// traffic accounting running and applies the new (empty) policy.
+		if err := ui.sendPolicy(); err != nil {
+			ui.addEntry("blocked", "更新流量保护失败："+err.Error(), "", "")
 			return
 		}
 	}
@@ -421,7 +415,12 @@ func (ui *dashboard) startWorker(initial [appCount]appPolicy) {
 		}
 		ui.worker = conn.(*net.TCPConn)
 		ui.phase = modeOn
-		ui.addEntry("info", "流量保护已启用", "", "")
+		ui.sampleTraffic(time.Now())
+		if anyActivePolicy(initial) {
+			ui.addEntry("info", "流量保护已启用", "", "")
+		} else {
+			ui.addEntry("info", "流量统计已启用", "", "")
+		}
 		for index := 0; index < appCount; index++ {
 			if ui.policies[index] == policyOff || ui.launched[index] {
 				continue
@@ -445,15 +444,12 @@ func (ui *dashboard) startWorker(initial [appCount]appPolicy) {
 			ui.addEntry("info", "流量保护已关闭，已恢复 Windows 的联网设置", "", "")
 			return
 		}
+		// Keep the user's switches intact if the worker exits unexpectedly.
+		// The temporary WFP filters disappear with the worker; toggling any
+		// switch starts a new worker with the current selections.
 		ui.phase = modeOff
-		ui.policies = [appCount]appPolicy{}
-		for index := range ui.proxies {
-			if ui.proxies[index] != nil {
-				ui.proxies[index].setPolicy(policyOff)
-			}
-		}
 		ui.sampleTraffic(time.Now())
-		ui.addEntry("blocked", "流量保护已停止，已恢复 Windows 的联网设置", "", "")
+		ui.addEntry("blocked", "流量守护进程已退出，点击任意开关可重新启动", "", "")
 	})
 }
 
@@ -477,7 +473,7 @@ func (ui *dashboard) readWorker(reader *bufio.Reader) {
 			ui.onUI(func() { ui.addEntry("blocked", "流量统计未启用："+reason, "", "") })
 			continue
 		}
-		if strings.HasPrefix(message, "POLICY_APPLIED ") {
+		if _, ok := strings.CutPrefix(message, "POLICY_APPLIED "); ok {
 			continue
 		}
 		if reason, ok := strings.CutPrefix(message, "POLICY_ERROR "); ok {

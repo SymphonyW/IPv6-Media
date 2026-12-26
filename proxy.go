@@ -77,10 +77,6 @@ func (p *mediaProxy) setPolicy(policy appPolicy) {
 		route.dial = func(ctx context.Context, _, address string) (net.Conn, error) {
 			return p.protect.connectWithPolicy(ctx, address, policy)
 		}
-		if p.traffic != nil {
-			route.dial = p.traffic.wrapDial(p.trafficApp, route.dial)
-		}
-		route.transport.DialContext = route.dial
 	} else {
 		// Resolve through Windows' current proxy configuration. This also
 		// honors the bypass list when the machine uses a manual proxy.
@@ -103,6 +99,18 @@ func (p *mediaProxy) setPolicy(policy appPolicy) {
 		route.dial = func(ctx context.Context, _, address string) (net.Conn, error) {
 			return dialNormal(ctx, address, systemProxy)
 		}
+		if p.traffic != nil {
+			// Plain HTTP forwarded through the system proxy does not use
+			// route.dial, so count its transport socket as well.
+			dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}
+			route.transport.DialContext = p.traffic.wrapDial(p.trafficApp, dialer.DialContext)
+		}
+	}
+	if p.traffic != nil {
+		route.dial = p.traffic.wrapDial(p.trafficApp, route.dial)
+	}
+	if policy != policyOff {
+		route.transport.DialContext = route.dial
 	}
 	route.forward = &httputil.ReverseProxy{
 		Rewrite: func(p *httputil.ProxyRequest) {}, Transport: route.transport,
@@ -119,10 +127,9 @@ func (p *mediaProxy) setPolicy(policy appPolicy) {
 	p.route = route
 }
 
-// setTrafficMonitor attributes upstream bytes handled by this proxy to one
-// application. Only protected routes are counted, because when protection is
-// off the upstream leg is chosen by the system proxy and does not represent the
-// application's direct address family.
+// setTrafficMonitor attributes bytes on the proxy's upstream connections to one
+// application. Counting is independent of the application's protection
+// switches; the wrapped socket reports the family actually used for that hop.
 func (p *mediaProxy) setTrafficMonitor(monitor *trafficMonitor, app int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

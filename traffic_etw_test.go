@@ -124,7 +124,13 @@ func TestTrafficRootsMapApplicationExecutables(t *testing.T) {
 		t.Fatalf("WeChat plugin mapped to app %d, %v", app, ok)
 	}
 	off := trafficRoots([appCount]appPolicy{policyOff, policyOff, policyOff}, "")
-	if len(off) != 0 {
-		t.Fatalf("disabled applications still have traffic roots: %+v", off)
+	if app, ok := trafficAppForImage(off, `D:\CloudMusic\cloudmusic.exe`); !ok || app != appNetease {
+		t.Fatalf("disabled application lost its traffic root: app %d, %v", app, ok)
+	}
+	if app, ok := trafficAppForImage(off, `D:\douyin\douyin.exe`); !ok || app != appDouyin {
+		t.Fatalf("disabled application lost its traffic root: app %d, %v", app, ok)
+	}
+	if app, ok := trafficAppForImage(off, `D:\Weixin\Weixin.exe`); !ok || app != appWeChat {
+		t.Fatalf("disabled application lost its traffic root: app %d, %v", app, ok)
 	}
 }

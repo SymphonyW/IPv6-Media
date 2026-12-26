@@ -89,6 +89,28 @@ func TestTrafficMonitorIgnoresSmallIPv4ShareForIPv6Status(t *testing.T) {
 	}
 }
 
+func TestTrafficCountersAccumulateWhileProtectionSwitchesAreOff(t *testing.T) {
+	monitor := newTrafficMonitor()
+	now := time.Now()
+	running := [appCount]bool{true, true, true}
+	enabled := [appCount]bool{false, false, false}
+	observed := [appCount]bool{false, false, false}
+	monitor.addDelta(trafficDelta{App: appDouyin, V4Up: 100, V6Down: 200})
+	states := monitor.snapshot(now, running, enabled, observed)
+	if states[appDouyin].Status != trafficOff {
+		t.Fatalf("status with switches off = %q", states[appDouyin].Status)
+	}
+	if states[appDouyin].IPv4.Up != 100 || states[appDouyin].IPv6.Down != 200 {
+		t.Fatalf("traffic with switches off was not accumulated: %+v", states[appDouyin])
+	}
+	monitor.addDelta(trafficDelta{App: appDouyin, V6Up: 300})
+	states = monitor.snapshot(now.Add(time.Second), running, enabled, observed)
+	if states[appDouyin].IPv6.Up != 300 || states[appDouyin].IPv6.Down != 200 ||
+		states[appDouyin].IPv4.Up != 100 {
+		t.Fatalf("traffic stopped accumulating with switches off: %+v", states[appDouyin])
+	}
+}
+
 func TestTrafficMonitorResetAndNewBytes(t *testing.T) {
 	monitor := newTrafficMonitor()
 	now := time.Now()

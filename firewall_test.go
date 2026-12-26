@@ -16,20 +16,19 @@ func hasRemoteMask(rule wf.Rule) bool {
 	return false
 }
 
-func TestIPv6OnlyRulesBlockIPv4AndMappedIPv6(t *testing.T) {
+func TestIPv6OnlyRulesBlockAllIPv4IncludingLoopbackProxyBypass(t *testing.T) {
 	rules := firewallRules(policyIPv6Only)
 	if len(rules) != 2 || rules[0].Layer != wf.LayerALEAuthConnectV4 || rules[1].Layer != wf.LayerALEAuthConnectV6 {
 		t.Fatalf("IPv6-only rules = %+v", rules)
 	}
-	for _, rule := range rules {
-		if rule.Action != wf.ActionBlock || !hasRemoteMask(rule) {
-			t.Errorf("IPv6-only rule does not block non-loopback traffic: %+v", rule)
-		}
+	if rules[0].Action != wf.ActionBlock || len(rules[0].Conditions) != 0 {
+		t.Errorf("the IPv4 rule must block loopback as well as remote IPv4: %+v", rules[0])
 	}
 	mapped := rules[1].Conditions
-	if len(mapped) != 2 || mapped[0].Field != wf.FieldIPRemoteAddress || mapped[0].Op != wf.MatchTypeEqual ||
+	if rules[1].Action != wf.ActionBlock || len(mapped) != 1 ||
+		mapped[0].Field != wf.FieldIPRemoteAddress || mapped[0].Op != wf.MatchTypeEqual ||
 		mapped[0].Value != netip.MustParsePrefix("::ffff:0:0/96") {
-		t.Error("the IPv6 rule must only match mapped IPv4 addresses")
+		t.Errorf("the IPv6 rule must block all mapped IPv4 addresses, including loopback: %+v", mapped)
 	}
 }
 

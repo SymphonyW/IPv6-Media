@@ -41,7 +41,10 @@ type trafficRoot struct {
 	app int
 }
 
-func trafficRoots(policies [appCount]appPolicy, wechatPlugins string) []trafficRoot {
+// trafficRoots always covers all three applications. Traffic accounting is
+// independent of the protection switches, so an application whose switches are
+// off must still be observed.
+func trafficRoots(_ [appCount]appPolicy, wechatPlugins string) []trafficRoot {
 	var roots []trafficRoot
 	add := func(dir string, app int) {
 		if dir == "" {
@@ -56,16 +59,10 @@ func trafficRoots(policies [appCount]appPolicy, wechatPlugins string) []trafficR
 		}
 		roots = append(roots, trafficRoot{dir: clean, app: app})
 	}
-	if policies[appDouyin] != policyOff {
-		add(filepath.Dir(apps[0].path), appDouyin)
-	}
-	if policies[appNetease] != policyOff {
-		add(filepath.Dir(apps[1].path), appNetease)
-	}
-	if policies[appWeChat] != policyOff {
-		add(filepath.Dir(wechatApp.path), appWeChat)
-		add(wechatPlugins, appWeChat)
-	}
+	add(filepath.Dir(apps[0].path), appDouyin)
+	add(filepath.Dir(apps[1].path), appNetease)
+	add(filepath.Dir(wechatApp.path), appWeChat)
+	add(wechatPlugins, appWeChat)
 	return roots
 }
 
@@ -163,6 +160,7 @@ type trafficCollector struct {
 
 	pids   atomic.Pointer[map[uint32]int]
 	counts [appCount]trafficCounterSet
+	mu     sync.Mutex
 
 	session  *etw.RealTimeSession
 	consumer *etw.Consumer
@@ -270,16 +268,21 @@ func (c *trafficCollector) handleRecord(record *etw.EventRecord) bool {
 }
 
 func (c *trafficCollector) refreshPIDs() {
-	table := make(map[uint32]int)
 	roots := c.roots.Load()
 	if roots == nil {
+		table := make(map[uint32]int)
 		c.pids.Store(&table)
 		return
 	}
+	table := scanTrafficProcesses(*roots)
+	c.pids.Store(&table)
+}
+
+func scanTrafficProcesses(roots []trafficRoot) map[uint32]int {
+	table := make(map[uint32]int)
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		c.pids.Store(&table)
-		return
+		return table
 	}
 	defer windows.CloseHandle(snapshot)
 	var entry windows.ProcessEntry32
@@ -297,11 +300,11 @@ func (c *trafficCollector) refreshPIDs() {
 			continue
 		}
 		image := windows.UTF16ToString(buffer[:size])
-		if app, ok := trafficAppForImage(*roots, image); ok {
+		if app, ok := trafficAppForImage(roots, image); ok {
 			table[entry.ProcessID] = app
 		}
 	}
-	c.pids.Store(&table)
+	return table
 }
 
 func (c *trafficCollector) SetRoots(roots []trafficRoot) {
@@ -310,6 +313,8 @@ func (c *trafficCollector) SetRoots(roots []trafficRoot) {
 }
 
 func (c *trafficCollector) flush() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for app := 0; app < appCount; app++ {
 		totals := c.counts[app].take()
 		if totals.v4Up == 0 && totals.v4Down == 0 && totals.v6Up == 0 && totals.v6Down == 0 {

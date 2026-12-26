@@ -17,7 +17,7 @@ go test ./...
 go build -trimpath -ldflags="-H=windowsgui -s -w" -o .\dist\Hexis.exe .
 ```
 
-图标源文件为 `assets/brand/app-icon.svg`，`hexis.ico` 包含 16 至 256 px 的多尺寸图标。修改 `hexis.manifest` 或 `hexis.ico` 后，运行 `go generate .` 更新 `rsrc_windows_amd64.syso`。开启流量保护时，按 Windows 提示授予临时出站过滤所需的权限。
+图标源文件为 `assets/brand/app-icon.svg`，`hexis.ico` 包含 16 至 256 px 的多尺寸图标。修改 `hexis.manifest` 或 `hexis.ico` 后，运行 `go generate .` 更新 `rsrc_windows_amd64.syso`。启动 Hexis 时按 Windows 提示授予流量统计与临时出站过滤所需的权限。
 
 客户端安装路径在 `main.go` 的 `apps` 和 `wechatApp` 中配置。默认路径为 `D:\douyin\douyin.exe`、`D:\CloudMusic\cloudmusic.exe`、`D:\Weixin\Weixin.exe`。已打开的客户端可从托盘退出后，再通过 Hexis 启动以加载代理设置。
 
@@ -27,15 +27,15 @@ go build -trimpath -ldflags="-H=windowsgui -s -w" -o .\dist\Hexis.exe .
 
 混用策略下，IPv6 查询确认没有地址后，Hexis 才解析并使用 IPv4 地址。只开 IPv4 时直接解析并连接 IPv4，不回退到 IPv6；只开 IPv6 时不会回退到 IPv4。IPv6 查询异常或已找到的 IPv6 地址全部连接失败时，当前请求会报错。
 
-被关闭的地址族同时约束本地代理和应用直连：临时规则阻止该应用使用被关闭地址族的非回环直连，本地代理也只按已开启的地址族解析和连接。网易云音乐不读取本地代理参数，完全依靠临时规则限制地址族。
+被关闭的地址族同时约束本地代理和应用直连：临时规则阻止该应用使用被关闭的地址族，本地代理也只按已开启的地址族解析和连接。只开 IPv6 时会同时阻止 IPv4 回环，避免子进程通过本机 IPv4 系统代理（例如 `127.0.0.1:7890`）绕过开关；本机 Hexis 代理通过 IPv6 回环访问，不受影响。关闭 IPv4 时还会断开该应用已有的 IPv4 TCP 连接，让切换立即生效。网易云音乐不读取本地代理参数，完全依靠临时规则限制地址族。
 
 ## 应用流量与 IPv6 检测
 
-开启任一地址族后，界面每秒检测抖音、网易云音乐和微信最近使用的地址族，并分别累计各自的 IPv4、IPv6 上传与下载字节。统计从 Hexis 启动起累加，可随时点击「清零流量」。
+流量统计独立于开关运行：Hexis 启动后，界面每秒检测抖音、网易云音乐和微信最近使用的地址族，并分别累计各自的 IPv4、IPv6 上传与下载字节。切换开关不会清零或暂停统计，累计值从本次启动开始；可随时点击「清零流量」手动清空。
 
 - 经本地代理的连接按实际出口地址族计数，归属到使用该代理的客户端。
 - 应用直接发起的连接由防火墙工作进程中的管理员 ETW 会话（`Microsoft-Windows-Kernel-Network`）按进程统计，按目标地址族计入。
 - 应用访问本机 Hexis 代理的环回流量不重复计入；代理本身的出口连接只计一次。
 - 卡片根据最近 5 秒的流量判断：「IPv6 为主」表示 IPv6 占 90% 以上，「IPv4 为主」表示 IPv4 占 90% 以上，其余混合情况显示「IPv4 / IPv6 混用」。少量 IPv4 DNS 请求不会把以 IPv6 为主的应用误判为混用；累计字节仍按实际地址族分别显示。「等待流量」「保护未开启」「未运行」「统计不可用」分别表示暂无新流量、未开启对应保护、进程未运行和 ETW 无法启动。
 
-统计仅在对应应用开启任一地址族时采集；关闭后保留已累计的数值，但不再增长。ETW 会话沿用开启保护时的管理员授权，并在全部应用关闭保护或 Hexis 退出时停止。
+ETW 会话随 Hexis 启动建立，并在 Hexis 退出时停止；某个应用或全部开关关闭不代表停止流量统计。
