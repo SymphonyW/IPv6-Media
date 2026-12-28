@@ -210,14 +210,7 @@ func appRunning(name string) bool {
 }
 
 func startFirewall(policies [appCount]appPolicy) (net.Conn, *bufio.Reader, error) {
-	var wechatPlugins string
-	if policies[appWeChat] != policyOff {
-		configDir, err := os.UserConfigDir()
-		if err != nil {
-			return nil, nil, fmt.Errorf("找不到当前用户的微信插件目录：%w", err)
-		}
-		wechatPlugins = filepath.Join(configDir, "Tencent", "xwechat", "xplugin", "Plugins")
-	}
+	wechatPlugins := wechatPluginsDir()
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		return nil, nil, err
@@ -259,6 +252,25 @@ func startFirewall(policies [appCount]appPolicy) (net.Conn, *bufio.Reader, error
 		conn.SetReadDeadline(time.Time{})
 		return conn, reader, nil
 	}
+}
+
+func wechatPluginsDir() string {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(configDir, "Tencent", "xwechat", "xplugin", "Plugins")
+}
+
+// applicationDirs is the single source of truth for the executable directories
+// belonging to a monitored application. Firewall rules and traffic accounting
+// both walk the same list.
+func applicationDirs(index int, wechatPlugins string) []string {
+	dirs := []string{filepath.Dir(monitoredApplication(index).path)}
+	if index == appWeChat && wechatPlugins != "" {
+		dirs = append(dirs, wechatPlugins)
+	}
+	return dirs
 }
 
 func checkProxy(addr string) bool {

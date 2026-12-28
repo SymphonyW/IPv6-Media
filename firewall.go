@@ -30,7 +30,7 @@ const (
 	firewallNotLoopback = 0x00000001
 )
 
-// firewallWorker owns the temporary WFP filters and the ETW traffic collector.
+// firewallWorker owns the temporary WFP filters and the ETW traffic session.
 // It starts with an initial policy and accepts POLICY lines to switch each
 // application between IPv4-only, IPv6-only, mixed, and off.
 func firewallWorker(controlAddr, token, policyText, wechatPlugins string) {
@@ -57,16 +57,18 @@ func firewallWorker(controlAddr, token, policyText, wechatPlugins string) {
 		return
 	}
 	closeDisallowedIPv4(policies, wechatPlugins)
+	trafficSession, trafficErr := startKernelTrafficSession()
+	if trafficErr == nil {
+		defer trafficSession.Stop()
+	}
 	control := &controlWriter{conn: conn}
-	var collector *trafficCollector
-	defer func() {
-		collector.Stop()
-		_ = session.Close()
-	}()
+	defer session.Close()
 	if err := control.Line("READY"); err != nil {
 		return
 	}
-	collector = startTrafficCollector(policies, wechatPlugins, control)
+	if trafficErr != nil {
+		_ = control.Line("TRAFFIC_UNAVAILABLE " + cleanControlError(trafficErr))
+	}
 
 	scanner := bufio.NewScanner(conn)
 	for scanner.Scan() {
@@ -91,9 +93,6 @@ func firewallWorker(controlAddr, token, policyText, wechatPlugins string) {
 		session = nextSession
 		policies = nextPolicies
 		_ = previous.Close()
-		if collector != nil {
-			collector.SetRoots(trafficRoots(policies, wechatPlugins))
-		}
 		closeDisallowedIPv4(policies, wechatPlugins)
 		if err := control.Line("POLICY_APPLIED " + encodePolicySpec(policies)); err != nil {
 			return
@@ -135,12 +134,13 @@ func addFilters(session *wf.Session, sublayer wf.SublayerID, name string, polici
 		if _, err := os.Stat(app.path); err != nil {
 			return err
 		}
-		dirs := []string{filepath.Dir(app.path)}
-		if index == appWeChat && wechatPlugins != "" {
-			if _, err := os.Stat(wechatPlugins); err == nil {
-				dirs = append(dirs, wechatPlugins)
-			} else if !errors.Is(err, fs.ErrNotExist) {
-				return err
+		dirs := applicationDirs(index, wechatPlugins)
+		if len(dirs) > 1 {
+			if _, err := os.Stat(wechatPlugins); err != nil {
+				if !errors.Is(err, fs.ErrNotExist) {
+					return err
+				}
+				dirs = dirs[:1]
 			}
 		}
 		rules := firewallRules(policy)

@@ -59,10 +59,11 @@ func trafficRoots(_ [appCount]appPolicy, wechatPlugins string) []trafficRoot {
 		}
 		roots = append(roots, trafficRoot{dir: clean, app: app})
 	}
-	add(filepath.Dir(apps[0].path), appDouyin)
-	add(filepath.Dir(apps[1].path), appNetease)
-	add(filepath.Dir(wechatApp.path), appWeChat)
-	add(wechatPlugins, appWeChat)
+	for index := 0; index < appCount; index++ {
+		for _, dir := range applicationDirs(index, wechatPlugins) {
+			add(dir, index)
+		}
+	}
 	return roots
 }
 
@@ -176,6 +177,38 @@ func cleanControlError(err error) string {
 		text = text[:280]
 	}
 	return text
+}
+
+type kernelTrafficSession struct {
+	session *etw.RealTimeSession
+}
+
+func (s *kernelTrafficSession) Stop() {
+	if s != nil && s.session != nil {
+		_ = s.session.Stop()
+	}
+}
+
+// startKernelTrafficSession lets the elevated worker own the ETW session. The
+// dashboard consumes the session directly, which keeps traffic accounting
+// independent from firewall policy updates.
+func startKernelTrafficSession() (*kernelTrafficSession, error) {
+	session := etw.NewRealTimeSession("Hexis-Network")
+	provider := etw.Provider{
+		GUID:            kernelNetworkProviderGUID,
+		Name:            "Microsoft-Windows-Kernel-Network",
+		EnableLevel:     5,
+		MatchAnyKeyword: kernelNetworkIPv4Keyword | kernelNetworkIPv6Keyword,
+		Filter:          trafficEventIDs,
+	}
+	if err := session.EnableProvider(provider); err != nil {
+		provider.Filter = nil
+		if retryErr := session.EnableProvider(provider); retryErr != nil {
+			_ = session.Stop()
+			return nil, fmt.Errorf("无法开启内核流量统计：%w", retryErr)
+		}
+	}
+	return &kernelTrafficSession{session: session}, nil
 }
 
 // startTrafficCollector enables Kernel-Network ETW collection for the

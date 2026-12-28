@@ -86,21 +86,22 @@ type dashboardEvent struct {
 }
 
 type dashboard struct {
-	window       *walk.MainWindow
-	view         *edge.Chromium
-	ready        bool
-	phase        dashboardPhase
-	worker       *net.TCPConn
-	policies     [appCount]appPolicy
-	proxies      [appCount]*mediaProxy
-	notice       string
-	entries      []dashboardEvent
-	launched     [appCount]bool
-	logMu        sync.Mutex
-	recent       map[string]time.Time
-	stopUI       chan struct{}
-	traffic      *trafficMonitor
-	trafficState []trafficState
+	window        *walk.MainWindow
+	view          *edge.Chromium
+	ready         bool
+	phase         dashboardPhase
+	worker        *net.TCPConn
+	policies      [appCount]appPolicy
+	proxies       [appCount]*mediaProxy
+	notice        string
+	entries       []dashboardEvent
+	launched      [appCount]bool
+	logMu         sync.Mutex
+	recent        map[string]time.Time
+	stopUI        chan struct{}
+	traffic       *trafficMonitor
+	trafficState  []trafficState
+	directTraffic *liveTrafficCollector
 }
 
 func (ui *dashboard) busy() bool {
@@ -167,6 +168,7 @@ func openDashboard(previousPort int) {
 	go ui.startWorker([appCount]appPolicy{})
 	ui.window.Run()
 	close(ui.stopUI)
+	ui.stopDirectTraffic()
 	if ui.worker != nil {
 		ui.worker.Close()
 	}
@@ -319,6 +321,73 @@ func (ui *dashboard) trafficLoop() {
 	}
 }
 
+// startDirectTraffic attaches the dashboard directly to the Kernel-Network
+// ETW session owned by the elevated worker. This keeps traffic accounting
+// running for every application regardless of its protection switches, and
+// independent from policy-update traffic on the worker control channel.
+func (ui *dashboard) startDirectTraffic() {
+	ui.stopDirectTraffic()
+	collector := newLiveTrafficCollector(ui.traffic, trafficRoots([appCount]appPolicy{}, wechatPluginsDir()))
+	if err := collector.Start(); err != nil {
+		ui.addEntry("blocked", "流量统计未启用："+cleanControlError(err), "", "")
+		return
+	}
+	ui.directTraffic = collector
+	ui.traffic.setDirect(true)
+	go ui.watchDirectTraffic(collector)
+}
+
+func (ui *dashboard) stopDirectTraffic() {
+	if ui.directTraffic != nil {
+		ui.directTraffic.Stop()
+		ui.directTraffic = nil
+	}
+	ui.traffic.setDirect(false)
+}
+
+func (ui *dashboard) watchDirectTraffic(collector *liveTrafficCollector) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ui.stopUI:
+			return
+		case <-collector.done:
+			return
+		case <-ticker.C:
+			if err := collector.Err(); err != nil {
+				ui.onUI(func() {
+					if ui.directTraffic != collector {
+						return
+					}
+					ui.directTraffic = nil
+					ui.traffic.setDirect(false)
+					collector.Stop()
+					ui.sampleTraffic(time.Now())
+					ui.addEntry("blocked", "流量统计已停止："+err.Error(), "", "")
+					go func() {
+						select {
+						case <-ui.stopUI:
+							return
+						case <-time.After(time.Second):
+						}
+						ui.onUI(func() {
+							if ui.phase != modeOn || ui.directTraffic != nil || ui.worker == nil {
+								return
+							}
+							ui.startDirectTraffic()
+							if ui.directTraffic != nil {
+								ui.addEntry("info", "流量统计已重新连接", "", "")
+							}
+						})
+					}()
+				})
+				return
+			}
+		}
+	}
+}
+
 // sampleTraffic evaluates the last few seconds of IPv4 and IPv6 bytes for each
 // application. It runs once per second so the dashboard keeps detecting the
 // address family even when no connection records are being produced.
@@ -415,6 +484,7 @@ func (ui *dashboard) startWorker(initial [appCount]appPolicy) {
 		}
 		ui.worker = conn.(*net.TCPConn)
 		ui.phase = modeOn
+		ui.startDirectTraffic()
 		ui.sampleTraffic(time.Now())
 		if anyActivePolicy(initial) {
 			ui.addEntry("info", "流量保护已启用", "", "")
@@ -437,7 +507,7 @@ func (ui *dashboard) startWorker(initial [appCount]appPolicy) {
 			return
 		}
 		ui.worker = nil
-		ui.traffic.setDirect(false)
+		ui.stopDirectTraffic()
 		if ui.phase == modeDisabling {
 			ui.phase = modeOff
 			ui.sampleTraffic(time.Now())
@@ -457,17 +527,6 @@ func (ui *dashboard) readWorker(reader *bufio.Reader) {
 	scanner := bufio.NewScanner(reader)
 	for scanner.Scan() {
 		message := scanner.Text()
-		if payload, ok := strings.CutPrefix(message, "TRAFFIC "); ok {
-			var delta trafficDelta
-			if json.Unmarshal([]byte(payload), &delta) == nil {
-				ui.traffic.addDelta(delta)
-			}
-			continue
-		}
-		if message == "TRAFFIC_READY" {
-			ui.traffic.setDirect(true)
-			continue
-		}
 		if reason, ok := strings.CutPrefix(message, "TRAFFIC_UNAVAILABLE "); ok {
 			ui.traffic.setDirect(false)
 			ui.onUI(func() { ui.addEntry("blocked", "流量统计未启用："+reason, "", "") })
