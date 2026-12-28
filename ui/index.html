@@ -188,6 +188,7 @@
     .family-label::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
     .family.v6 .family-label { color: #0c7c61; }
     .family.v4 .family-label { color: #4c5bbd; }
+    .family.inactive { opacity: .5; }
     .family-total {
       display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       color: var(--ink); font: 650 14px/1.4 var(--mono);
@@ -448,7 +449,7 @@
       <dt>客户端直连</dt>
       <dd>关闭的地址族同时作用于本地代理和应用直连：临时规则会阻止应用使用被关闭的地址族，本地代理也只按已开启的地址族解析和连接。只开 IPv6 时 IPv4 回环也会被阻止，防止子进程通过本机 IPv4 系统代理绕过；关闭 IPv4 时已有 IPv4 TCP 连接会断开。网易云音乐不读取本地代理设置，完全依靠临时规则限制地址族。</dd>
       <dt>流量统计</dt>
-      <dd>流量统计独立于开关，启动后每秒刷新。经本地代理的流量按实际出口地址族统计；直连流量由提权后的系统内核事件统计，应用访问本机代理的环回流量不重复计入。卡片显示最近几秒实际使用的地址族；切换开关不会清零或暂停统计，只有「清零流量」会清空累计值。</dd>
+      <dd>流量统计独立于开关，启动后每秒刷新。经本地代理的流量按实际出口地址族统计；直连流量由提权后的系统内核事件统计，应用访问本机代理的环回流量不重复计入。切换开关不会清零或暂停统计，只有「清零流量」会清空累计值；关闭的协议会变淡并标注「已关闭」，显示的仍是关闭前累计的历史流量，是否正在使用以状态标签为准。</dd>
     </dl>
   </dialog>
   <script>
@@ -467,7 +468,11 @@
       v6total: card.querySelector('[data-role="v6total"]'),
       v4total: card.querySelector('[data-role="v4total"]'),
       v6detail: card.querySelector('[data-role="v6detail"]'),
-      v4detail: card.querySelector('[data-role="v4detail"]')
+      v4detail: card.querySelector('[data-role="v4detail"]'),
+      v6family: card.querySelector('.family.v6'),
+      v4family: card.querySelector('.family.v4'),
+      v6label: card.querySelector('.family.v6 .family-label'),
+      v4label: card.querySelector('.family.v4 .family-label')
     }]));
     const trafficLabels = {
       ipv6: 'IPv6 为主', dual: 'IPv4 / IPv6 混用', ipv4: 'IPv4 为主', idle: '等待流量',
@@ -537,9 +542,18 @@
         const v6Total = Number(v6.up) + Number(v6.down);
         const total = v4Total + v6Total;
         const share = v6Total * 100 / (total || 1);
+        const policy = Number(app.policy || 0);
+        const v6On = (policy & familyBits.ipv6) !== 0;
+        const v4On = (policy & familyBits.ipv4) !== 0;
         card.presence.textContent = app.running ? '运行中' : '未运行';
         card.route.dataset.status = app.status;
         card.route.textContent = trafficLabels[app.status] || '等待检测';
+        card.v6family.classList.toggle('inactive', !v6On);
+        card.v4family.classList.toggle('inactive', !v4On);
+        card.v6label.textContent = v6On ? 'IPv6' : 'IPv6 · 已关闭';
+        card.v4label.textContent = v4On ? 'IPv4' : 'IPv4 · 已关闭';
+        card.v6family.title = v6On ? '' : 'IPv6 已关闭，这里显示的是关闭前累计的历史流量';
+        card.v4family.title = v4On ? '' : 'IPv4 已关闭，这里显示的是关闭前累计的历史流量';
         card.v6total.textContent = formatBytes(v6Total);
         card.v4total.textContent = formatBytes(v4Total);
         card.v6detail.textContent = `↑ ${formatBytes(v6.up)} · ↓ ${formatBytes(v6.down)}`;

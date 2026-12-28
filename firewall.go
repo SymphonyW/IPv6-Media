@@ -195,16 +195,25 @@ func firewallRules(policy appPolicy) []wf.Rule {
 				Weight: 10, Action: wf.ActionPermit, HardAction: true},
 			{Layer: wf.LayerALEAuthConnectV6, Conditions: []*wf.Match{remote},
 				Weight: 1, Action: wf.ActionBlock, HardAction: true},
+			{Layer: wf.LayerALEAuthRecvAcceptV6, Conditions: []*wf.Match{mapped},
+				Weight: 10, Action: wf.ActionPermit, HardAction: true},
+			{Layer: wf.LayerALEAuthRecvAcceptV6,
+				Weight: 1, Action: wf.ActionBlock, HardAction: true},
 		}
 	case policyIPv6Only:
-		// Turning IPv4 off must also block IPv4 loopback: otherwise helper
-		// processes can keep using another local proxy (for example a system
-		// proxy on 127.0.0.1) and bypass the switch. The local Hexis proxy is
-		// reachable over native IPv6 loopback, so it stays allowed.
+		// Turning IPv4 off must also block IPv4 loopback and inbound IPv4:
+		// otherwise helper processes can keep using another local proxy (for
+		// example a system proxy on 127.0.0.1) or receive LAN multicast such as
+		// mDNS on UDP 5353. The local Hexis proxy is reachable over native IPv6
+		// loopback, so it stays allowed.
 		return []wf.Rule{
 			{Layer: wf.LayerALEAuthConnectV4,
 				Weight: 1, Action: wf.ActionBlock, HardAction: true},
 			{Layer: wf.LayerALEAuthConnectV6, Conditions: []*wf.Match{mapped},
+				Weight: 1, Action: wf.ActionBlock, HardAction: true},
+			{Layer: wf.LayerALEAuthRecvAcceptV4,
+				Weight: 1, Action: wf.ActionBlock, HardAction: true},
+			{Layer: wf.LayerALEAuthRecvAcceptV6, Conditions: []*wf.Match{mapped},
 				Weight: 1, Action: wf.ActionBlock, HardAction: true},
 		}
 	default:

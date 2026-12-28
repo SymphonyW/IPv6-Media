@@ -42,6 +42,7 @@ type trafficState struct {
 	Name    string        `json:"name"`
 	Running bool          `json:"running"`
 	Status  string        `json:"status"`
+	Policy  appPolicy     `json:"policy"`
 	IPv4    trafficAmount `json:"ipv4"`
 	IPv6    trafficAmount `json:"ipv6"`
 }

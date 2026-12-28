@@ -404,6 +404,9 @@ func (ui *dashboard) sampleTraffic(now time.Time) {
 		observed[index] = ui.phase == modeOn && ui.traffic.direct.Load()
 	}
 	ui.trafficState = ui.traffic.snapshot(now, running, enabled, observed)
+	for index := range ui.trafficState {
+		ui.trafficState[index].Policy = ui.policies[index]
+	}
 }
 
 func (ui *dashboard) togglePolicy(index int, family appPolicy) {
