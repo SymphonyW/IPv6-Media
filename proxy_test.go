@@ -10,9 +10,67 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestSystemProxyToggleOnSameRoute(t *testing.T) {
+	endpoint := func(label string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, label)
+		}))
+	}
+	origin := endpoint("direct")
+	defer origin.Close()
+	upstream := endpoint("proxy")
+	defer upstream.Close()
+	p, err := newMediaProxy(0, true, func(string, string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.close()
+	var enabled atomic.Bool
+	p.lookupProxy = func(*http.Request) (*url.URL, error) {
+		if enabled.Load() {
+			return &url.URL{Host: upstream.Listener.Addr().String()}, nil
+		}
+		return nil, nil
+	}
+	p.setPolicy(policyOff)
+	route := p.route
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, target := range []*httptest.Server{origin, upstream, origin} {
+		enabled.Store(target == upstream)
+		want := "direct"
+		if target == upstream {
+			want = "proxy"
+		}
+		req, err := http.NewRequestWithContext(ctx, "GET", origin.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := route.transport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || string(body) != want {
+			t.Fatalf("HTTP got %q, %v, want %s", body, err, want)
+		}
+		conn, err := route.dial(ctx, "tcp", origin.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := conn.RemoteAddr().String()
+		conn.Close()
+		if got != target.Listener.Addr().String() {
+			t.Fatalf("CONNECT reached %s, want %s", got, target.Listener.Addr())
+		}
+	}
+}
 
 func TestToggleClosesOldTunnelAndAllowsIPv4Targets(t *testing.T) {
 	ipv4, err := net.Listen("tcp4", "127.0.0.1:0")

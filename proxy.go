@@ -26,13 +26,14 @@ func startProxy() (*net.TCPListener, *http.Server, error) {
 }
 
 type mediaProxy struct {
-	listener   *net.TCPListener
-	server     *http.Server
-	protect    *mediaProtection
-	mu         sync.Mutex
-	route      *proxyRoute
-	traffic    *trafficMonitor
-	trafficApp int
+	listener    *net.TCPListener
+	server      *http.Server
+	protect     *mediaProtection
+	lookupProxy func(*http.Request) (*url.URL, error)
+	mu          sync.Mutex
+	route       *proxyRoute
+	traffic     *trafficMonitor
+	trafficApp  int
 }
 
 type proxyRoute struct {
@@ -48,7 +49,7 @@ func newMediaProxy(port int, protected bool, log func(string, string)) (*mediaPr
 	if err != nil {
 		return nil, err
 	}
-	proxy := &mediaProxy{listener: listener, protect: newMediaProtection(log)}
+	proxy := &mediaProxy{listener: listener, protect: newMediaProtection(log), lookupProxy: currentSystemProxy}
 	proxy.setProtected(protected)
 	proxy.server = &http.Server{
 		ReadHeaderTimeout: 8 * time.Second,
@@ -65,6 +66,18 @@ func (p *mediaProxy) setProtected(protected bool) {
 		policy = policyMixed
 	}
 	p.setPolicy(policy)
+}
+
+// go-ieproxy stores its Windows configuration globally. Serialize refresh and
+// snapshot across all applications, but run PAC lookups outside the lock.
+var systemProxyMu sync.Mutex
+
+func currentSystemProxy(req *http.Request) (*url.URL, error) {
+	systemProxyMu.Lock()
+	ieproxy.ReloadConf()
+	resolve := ieproxy.GetProxyFunc()
+	systemProxyMu.Unlock()
+	return resolve(req)
 }
 
 // setPolicy rebuilds the route so existing tunnels are closed and new
@@ -89,10 +102,8 @@ func (p *mediaProxy) setPolicy(policy appPolicy) {
 	} else {
 		// Resolve through Windows' current proxy configuration. This also
 		// honors the bypass list when the machine uses a manual proxy.
-		ieproxy.ReloadConf()
-		getProxy := ieproxy.GetProxyFunc()
 		systemProxy := func(req *http.Request) (*url.URL, error) {
-			upstream, err := getProxy(req)
+			upstream, err := p.lookupProxy(req)
 			if upstream != nil && upstream.Scheme == "" {
 				parsed := *upstream
 				parsed.Scheme = "http"
