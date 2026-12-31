@@ -618,6 +618,8 @@ func (ui *dashboard) proxyEvent(host, detail string) {
 		switch {
 		case strings.HasPrefix(detail, "IPv6 已连接"):
 			kind = "ipv6"
+		case strings.HasPrefix(detail, "IPv4 已连接") && strings.Contains(detail, "仅 IPv4"):
+			kind = "info"
 		case strings.HasPrefix(detail, "IPv4 已连接"):
 			kind = "fallback"
 		case strings.Contains(detail, "阻止"), strings.Contains(detail, "异常"), strings.Contains(detail, "失败"):

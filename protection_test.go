@@ -58,7 +58,7 @@ func TestProtectionHonorsFamilyPolicy(t *testing.T) {
 				},
 				dial: func(_ context.Context, network, address string) (net.Conn, error) {
 					dials = append(dials, network+" "+address)
-					if tt.dialErr != nil {
+					if network == "tcp6" && tt.dialErr != nil {
 						return nil, tt.dialErr
 					}
 					conn, peer := net.Pipe()
@@ -98,9 +98,9 @@ func TestProtectionSelectsAddressFamily(t *testing.T) {
 		{name: "video without AAAA", host: "video.example", port: "443", dnsErr: noAAAA, wantLookups: []string{"ip6", "ip4"}, wantDials: []string{"tcp4 192.0.2.1:443"}, wantLog: "IPv4 已连接"},
 		{name: "file on a different port", host: "files.example", port: "8080", wantLookups: []string{"ip6", "ip4"}, wantDials: []string{"tcp4 192.0.2.1:8080"}, wantLog: "IPv4 已连接"},
 		{name: "dual stack", host: "chat.example", port: "443", answer: []netip.Addr{v6}, wantLookups: []string{"ip6"}, wantDials: []string{"tcp6 [2001:db8::1]:443"}, wantLog: "IPv6 已连接"},
-		{name: "IPv6 connection failure", host: "chat.example", port: "443", answer: []netip.Addr{v6}, dialErr: context.DeadlineExceeded, wantLookups: []string{"ip6"}, wantDials: []string{"tcp6 [2001:db8::1]:443"}, wantLog: "IPv6 连接失败"},
-		{name: "AAAA query timeout", host: "chat.example", port: "443", dnsErr: &net.DNSError{IsTimeout: true}, wantLookups: []string{"ip6"}, wantLog: "IPv6 查询异常"},
-		{name: "temporary not found", host: "chat.example", port: "443", dnsErr: &net.DNSError{IsNotFound: true, IsTemporary: true}, wantLookups: []string{"ip6"}, wantLog: "IPv6 查询异常"},
+		{name: "IPv6 connection failure", host: "chat.example", port: "443", answer: []netip.Addr{v6}, dialErr: context.DeadlineExceeded, wantLookups: []string{"ip6", "ip4"}, wantDials: []string{"tcp6 [2001:db8::1]:443", "tcp4 192.0.2.1:443"}, wantLog: "IPv6 连接失败"},
+		{name: "AAAA query timeout", host: "chat.example", port: "443", dnsErr: &net.DNSError{IsTimeout: true}, wantLookups: []string{"ip6", "ip4"}, wantDials: []string{"tcp4 192.0.2.1:443"}, wantLog: "IPv6 查询异常"},
+		{name: "temporary not found", host: "chat.example", port: "443", dnsErr: &net.DNSError{IsNotFound: true, IsTemporary: true}, wantLookups: []string{"ip6", "ip4"}, wantDials: []string{"tcp4 192.0.2.1:443"}, wantLog: "IPv6 查询异常"},
 		{name: "IPv4 literal", host: "127.0.0.1", port: "443", wantDials: []string{"tcp4 127.0.0.1:443"}, wantLog: "IPv4 已连接"},
 		{name: "IPv4-mapped literal", host: "::ffff:192.0.2.1", port: "443", wantDials: []string{"tcp4 192.0.2.1:443"}, wantLog: "IPv4 已连接"},
 		{name: "IPv6 literal", host: "fd00::1", port: "443", wantDials: []string{"tcp6 [fd00::1]:443"}, wantLog: "IPv6 已连接"},
@@ -118,7 +118,7 @@ func TestProtectionSelectsAddressFamily(t *testing.T) {
 				},
 				dial: func(_ context.Context, network, address string) (net.Conn, error) {
 					dials = append(dials, network+" "+address)
-					if tt.dialErr != nil {
+					if network == "tcp6" && tt.dialErr != nil {
 						return nil, tt.dialErr
 					}
 					conn, peer := net.Pipe()
@@ -131,10 +131,65 @@ func TestProtectionSelectsAddressFamily(t *testing.T) {
 			if !slices.Equal(lookups, tt.wantLookups) || !slices.Equal(dials, tt.wantDials) || !strings.Contains(log, tt.wantLog) {
 				t.Fatalf("lookups: %v, dials: %v, log: %q, error: %v", lookups, dials, log, err)
 			}
-			wantSuccess := len(tt.wantDials) > 0 && tt.dialErr == nil
+			wantSuccess := len(tt.wantDials) > 0
 			if (err == nil) != wantSuccess || (conn != nil) != wantSuccess {
 				t.Fatalf("unexpected connection %v, error %v", conn, err)
 			}
 		})
 	}
+}
+
+func TestMixedCancellationStopsFallback(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := &mediaProtection{
+		lookup: func(_ context.Context, network, _ string) ([]netip.Addr, error) {
+			if network != "ip6" {
+				t.Fatalf("unexpected lookup %s", network)
+			}
+			return []netip.Addr{netip.MustParseAddr("2001:db8::1")}, nil
+		},
+		dial: func(_ context.Context, _, _ string) (net.Conn, error) {
+			cancel()
+			return nil, context.Canceled
+		},
+		log: func(_, detail string) { t.Errorf("unexpected log %s", detail) },
+	}
+	if _, err := p.connect(ctx, "tcp", "media.example:443"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
+	}
+}
+
+func TestMixedRetriesIPv6AfterFallback(t *testing.T) {
+	v4, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v4.Close()
+	_, port, _ := net.SplitHostPort(v4.Addr().String())
+	p := newMediaProtection(func(_, detail string) { t.Log(detail) })
+	p.lookup = func(_ context.Context, network, _ string) ([]netip.Addr, error) {
+		if network == "ip6" {
+			return []netip.Addr{netip.IPv6Loopback()}, nil
+		}
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+	}
+	check := func(want string) {
+		t.Helper()
+		conn, err := p.connect(context.Background(), "tcp", "media.example:"+port)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if got := conn.RemoteAddr().String(); got != want {
+			t.Fatalf("connected to %s, expected %s", got, want)
+		}
+	}
+	check(v4.Addr().String())
+	v6, err := net.Listen("tcp6", "[::1]:"+port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v6.Close()
+	check(v6.Addr().String())
 }

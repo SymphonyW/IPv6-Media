@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,18 +30,9 @@ type recentIPv6 struct {
 	at time.Time
 }
 
-func (s *ipv6Selector) dial(ctx context.Context, address string, lookup func(context.Context, string, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error), log func(string, string)) (net.Conn, error) {
+func (s *ipv6Selector) dial(ctx context.Context, host, port string, lookup func(context.Context, string, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error), log func(string, string)) (net.Conn, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
 	defer cancel()
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, err
-	}
-	portNumber, err := strconv.ParseUint(port, 10, 16)
-	if err != nil || portNumber == 0 {
-		return nil, errors.New("invalid port")
-	}
-
 	var ips []netip.Addr
 	if ip, err := netip.ParseAddr(host); err == nil {
 		ips = []netip.Addr{ip}
@@ -51,33 +41,27 @@ func (s *ipv6Selector) dial(ctx context.Context, address string, lookup func(con
 		if err != nil {
 			var dns *net.DNSError
 			if ctx.Err() == nil && errors.As(err, &dns) && dns.IsNotFound && !dns.Timeout() && !dns.Temporary() {
-				return nil, errNoIPv6
+				return nil, "无 IPv6 地址", errNoIPv6
 			}
-			if !errors.Is(ctx.Err(), context.Canceled) {
-				log(host, "IPv6 查询异常，已阻止 IPv4")
-			}
-			return nil, err
+			return nil, "IPv6 查询异常", err
 		}
 	}
 
-	key := net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), strconv.Itoa(int(portNumber)))
+	key := net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), port)
 	candidates := s.candidates(key, ips, time.Now())
 	if len(candidates) == 0 {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, "IPv6 查询超时", err
 		}
-		return nil, errNoIPv6
+		return nil, "无 IPv6 地址", errNoIPv6
 	}
 	conn, ip, err := connectIPv6Candidates(ctx, candidates, port, dial)
 	if err != nil {
-		if !errors.Is(ctx.Err(), context.Canceled) {
-			log(host, "IPv6 连接失败，已阻止 IPv4")
-		}
-		return nil, err
+		return nil, "IPv6 连接失败", err
 	}
 	s.remember(key, ip, time.Now())
 	log(host, "IPv6 已连接 "+ip.String())
-	return conn, nil
+	return conn, "", nil
 }
 
 func (s *ipv6Selector) candidates(key string, ips []netip.Addr, now time.Time) []netip.Addr {

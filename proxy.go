@@ -75,6 +75,15 @@ func (p *mediaProxy) setPolicy(policy appPolicy) {
 	route.transport = &http.Transport{IdleConnTimeout: 45 * time.Second, ResponseHeaderTimeout: 20 * time.Second}
 	if policy != policyOff {
 		route.dial = func(ctx context.Context, _, address string) (net.Conn, error) {
+			// HTTP transports may keep dialing after a request ends. A policy
+			// change must also stop these dials before they can fall back.
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			stop := context.AfterFunc(route.context, cancel)
+			defer stop()
+			if err := route.context.Err(); err != nil {
+				return nil, err
+			}
 			return p.protect.connectWithPolicy(ctx, address, policy)
 		}
 	} else {
